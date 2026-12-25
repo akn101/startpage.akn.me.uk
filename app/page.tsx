@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useNotifications } from "@/hooks/useNotifications";
 import NotificationToast from "@/components/NotificationToast";
 import { TimeTrackerProvider } from "@/context/TimeTrackerContext";
+import { useAuth } from "@/context/AuthContext";
 import { modules } from "@/lib/config";
 
 const Screensaver    = dynamic(() => import("@/components/Screensaver"),    { ssr: false });
@@ -29,6 +30,9 @@ const HackerNews       = dynamic(() => import("@/components/HackerNews"),       
 const ThoughtsFeed     = dynamic(() => import("@/components/ThoughtsFeed"),      { ssr: false });
 const DisplayShell     = dynamic(() => import("@/components/display/DisplayShell"), { ssr: false });
 const ExamCountdown    = dynamic(() => import("@/components/ExamCountdown"),        { ssr: false });
+const MomentumPanel    = dynamic(() => import("@/components/MomentumPanel"),        { ssr: false });
+const RemindersWidget  = dynamic(() => import("@/components/RemindersWidget"),      { ssr: false });
+const PeoplePanel      = dynamic(() => import("@/components/PeoplePanel"),          { ssr: false });
 
 type DimLevel = 0 | 25 | 50 | 75 | 90;
 
@@ -62,6 +66,7 @@ function useDim() {
 }
 
 export default function Page() {
+  const { authenticated } = useAuth();
   const { toasts, dismiss } = useNotifications();
   const { autoDim, manualDim } = useDim();
   const [pendingTodo, setPendingTodo] = useState<string | null>(null);
@@ -269,6 +274,9 @@ export default function Page() {
             <div className="feed-section">
               {modules.examCountdown && <ExamCountdown />}
               {modules.assignments && <Assignments />}
+              {modules.momentum && authenticated && <MomentumPanel />}
+              {modules.reminders && authenticated && <RemindersWidget />}
+              {modules.people && authenticated && <PeoplePanel />}
               <ProjectTracker />
               <GitHubPRs />
               <HackerNews />
@@ -311,7 +319,7 @@ export default function Page() {
 
         {/* ── Keyboard hint ── */}
         <div className="kbd-hint">
-          {["⌘K", "/record", "/alarm", "/dim", modules.cameraMonitor ? "/camera" : null, "/display"]
+          {["⌘K", "/record", "/remind", "/alarm", "/dim", modules.cameraMonitor ? "/camera" : null, "/display"]
             .filter(Boolean)
             .join(" · ")}
         </div>

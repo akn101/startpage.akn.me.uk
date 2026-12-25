@@ -2201,3 +2201,112 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 .status-admin-form button { align-self: flex-start; background: rgba(102,126,234,0.12); color: #4f46e5; border: 1px solid rgba(102,126,234,0.25); border-radius: 8px; padding: 8px 20px; font-size: 13px; cursor: pointer; font-family: inherit; }
 .status-admin-form button:hover:not(:disabled) { background: rgba(102,126,234,0.2); }
 .status-admin-form button:disabled { opacity: 0.4; cursor: default; }
+
+/* ─── Momentum panel ─────────────────────────────────────── */
+.momentum-widget { gap: 0.55rem; }
+.momentum-pill-btn {
+  margin-left: auto;
+  background: rgba(150,120,255,0.14);
+  border: 1px solid rgba(150,120,255,0.28);
+  border-radius: 999px;
+  color: rgba(196,174,255,0.9);
+  font-family: inherit;
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+  padding: 0.14rem 0.48rem;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.momentum-pill-btn:hover:not(:disabled) {
+  background: rgba(150,120,255,0.26);
+  border-color: rgba(150,120,255,0.5);
+}
+.momentum-pill-btn:disabled { opacity: 0.45; cursor: default; }
+.momentum-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.momentum-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid rgba(255,255,255,0.05);
+  border-radius: 8px;
+  padding: 0.35rem 0.5rem;
+}
+.momentum-stat-val {
+  font-size: 0.8rem;
+  color: rgba(255,255,255,0.88);
+  font-variant-numeric: tabular-nums;
+}
+.momentum-stat-lbl {
+  font-size: 0.54rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: rgba(255,255,255,0.26);
+}
+.momentum-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.momentum-recent-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.68rem;
+  color: rgba(255,255,255,0.62);
+}
+.momentum-recent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.momentum-recent-dur { color: rgba(150,120,255,0.65); flex-shrink: 0; }
+.momentum-forms { display: flex; flex-direction: column; gap: 0.3rem; margin-top: auto; }
+.momentum-form-row { display: flex; gap: 0.35rem; align-items: center; }
+.momentum-input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255,255,255,0.045);
+  border: 1px solid rgba(255,255,255,0.09);
+  border-radius: 5px;
+  color: rgba(255,255,255,0.85);
+  font-family: inherit;
+  font-size: 0.68rem;
+  padding: 0.24rem 0.45rem;
+  outline: none;
+}
+.momentum-input:focus { border-color: rgba(150,120,255,0.4); }
+.momentum-input::placeholder { color: rgba(255,255,255,0.22); }
+.momentum-feedback-ok { font-size: 0.62rem; color: rgba(74,222,128,0.75); }
+
+/* ─── Reminders widget ───────────────────────────────────── */
+.reminders-list { display: flex; flex-direction: column; gap: 0.3rem; overflow-y: auto; }
+.reminder-item { align-items: flex-start; padding: 0.15rem 0; }
+.reminder-item .todo-check { margin-top: 0.1rem; }
+.reminder-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* ─── People panel ───────────────────────────────────────── */
+.people-widget { gap: 0.45rem; }
+.people-group { display: flex; flex-direction: column; gap: 0.22rem; }
+.people-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.7rem;
+  padding: 0.15rem 0;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+.people-row:last-child { border-bottom: none; }
+.people-name {
+  color: rgba(255,255,255,0.78);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.people-age { color: rgba(255,255,255,0.3); font-size: 0.62rem; }
+.people-meta { color: rgba(255,255,255,0.32); font-size: 0.6rem; flex-shrink: 0; }
