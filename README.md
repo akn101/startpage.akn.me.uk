@@ -75,8 +75,12 @@ Required env vars:
 | `NOTION_DATABASE_ID_PROJECTS` | Notion Projects database ID |
 | `NOTION_DATABASE_ID_TASKS` | Notion Tasks database ID |
 | `CALDAV_URL` | CalDAV server URL |
-| `CALDAV_USERNAME` | CalDAV username |
-| `CALDAV_PASSWORD` | CalDAV password |
+| `CALDAV_REMINDERS_URL` | Optional CalDAV `VTODO` reminders collection URL (defaults to discovering from `CALDAV_URL`) |
+| `CALDAV_USERNAME` | CalDAV / CardDAV username |
+| `CALDAV_PASSWORD` | CalDAV / CardDAV password |
+| `CARDDAV_URL` | Optional CardDAV addressbook URL (defaults to replacing `/calendars/` with `/addressbooks/` in `CALDAV_URL`) |
+| `LIFE_API_URL` | Optional Life API base URL (default `https://life.akn.me.uk`, server-only) |
+| `LIFE_API_TOKEN` | Bearer token for Life API proxy (`/api/integrations/life` & `/api/integrations/people`, server-only) |
 | `STARTPAGE_COOKIE_SECRET` | Password for the `/access` page |
 | `GITHUB_TOKEN` | GitHub PAT for PR listing |
 | `AKNCLIENT_API_KEY` | Service key for `/api/aknclient/*` (see below) |

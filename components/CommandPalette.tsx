@@ -26,6 +26,25 @@ function parseAlarmCommand(input: string): { time: string; label: string } | nul
   return { time: m[1].padStart(5, "0"), label: (m[2] ?? "").trim() };
 }
 
+interface SafeContact {
+  uid?: string;
+  name: string;
+  org?: string;
+  emails: string[];
+  birthday?: string;
+}
+
+function parseWaterCommand(input: string): number | null {
+  const m = input.trim().match(/^\/water(?:\s+(\d+(?:\.\d+)?)\s*(ml|l)?)?$/i);
+  if (!m) return null;
+  if (!m[1]) return 250;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const unit = (m[2] ?? "ml").toLowerCase();
+  const ml = Math.round(unit === "l" ? n * 1000 : n);
+  return ml > 0 && ml <= 5000 ? ml : null;
+}
+
 export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggle }: Props) {
   const [open, setOpen]   = useState(false);
   const [input, setInput] = useState("");
@@ -34,6 +53,8 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
   const [loggingOut, setLoggingOut] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const suggestionsRef = useRef<string[]>([]);
+  const [contacts, setContacts] = useState<SafeContact[]>([]);
+  const contactsLoadedRef = useRef(false);
 
   useEffect(() => {
     const keyHandler = (e: KeyboardEvent) => {
@@ -48,21 +69,6 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
       setOpen(true);
       if (prefill) setInput(prefill);
     };
-    // Load search history when palette opens (auth-only)
-    if (authenticated && suggestionsRef.current.length === 0) {
-      fetch("/api/data/searches")
-        .then((r) => r.json())
-        .then(({ searches }) => {
-          if (!searches) return;
-          // Deduplicate, most recent first
-          const seen = new Set<string>();
-          const unique = (searches as { query: string }[])
-            .map((s) => s.query)
-            .filter((q) => { if (seen.has(q)) return false; seen.add(q); return true; });
-          suggestionsRef.current = unique;
-        })
-        .catch(() => {});
-    }
     document.addEventListener("keydown", keyHandler);
     window.addEventListener("openCommandPalette", paletteHandler);
     return () => {
@@ -70,6 +76,35 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
       window.removeEventListener("openCommandPalette", paletteHandler);
     };
   }, []);
+
+  // Load search history & safe contact summaries lazily when authenticated
+  useEffect(() => {
+    if (!authenticated || !open) return;
+    if (suggestionsRef.current.length === 0) {
+      fetch("/api/data/searches")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!d?.searches) return;
+          const seen = new Set<string>();
+          const unique = (d.searches as { query: string }[])
+            .map((s) => s.query)
+            .filter((q) => { if (seen.has(q)) return false; seen.add(q); return true; });
+          suggestionsRef.current = unique;
+        })
+        .catch(() => {});
+    }
+    if (modules.people && !contactsLoadedRef.current) {
+      contactsLoadedRef.current = true;
+      fetch("/api/integrations/people?days=30")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (Array.isArray(d?.contacts)) setContacts(d.contacts as SafeContact[]);
+        })
+        .catch(() => {
+          contactsLoadedRef.current = false;
+        });
+    }
+  }, [authenticated, open]);
 
   const [closing, setClosing] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -95,6 +130,58 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
   const handleAddTodo = useCallback(() => {
     if (todoText) { onAddTodo(todoText); close(); }
   }, [todoText, onAddTodo, close]);
+
+  const isRemind   = authenticated && input.toLowerCase().startsWith("/remind");
+  const remindText = input.replace(/^\/remind\s*/i, "").trim();
+  const handleAddReminder = useCallback(async () => {
+    if (!remindText || !authenticated) return;
+    const res = await fetch("/api/integrations/reminders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ summary: remindText }),
+    }).catch(() => null);
+    if (res?.ok) window.dispatchEvent(new CustomEvent("refreshReminders"));
+    close();
+  }, [remindText, authenticated, close]);
+
+  const isPursuit   = authenticated && input.toLowerCase().startsWith("/pursuit");
+  const pursuitText = input.replace(/^\/pursuit\s*/i, "").trim();
+  const handleLogPursuit = useCallback(async () => {
+    if (!pursuitText || !authenticated) return;
+    const res = await fetch("/api/integrations/life", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "pursuit", pursuit: pursuitText, duration_min: 20 }),
+    }).catch(() => null);
+    if (res?.ok) window.dispatchEvent(new CustomEvent("refreshLife"));
+    close();
+  }, [pursuitText, authenticated, close]);
+
+  const isFood   = authenticated && input.toLowerCase().startsWith("/food");
+  const foodText = input.replace(/^\/food\s*/i, "").trim();
+  const handleLogFood = useCallback(async () => {
+    if (!foodText || !authenticated) return;
+    const res = await fetch("/api/integrations/life", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "food", description: foodText }),
+    }).catch(() => null);
+    if (res?.ok) window.dispatchEvent(new CustomEvent("refreshLife"));
+    close();
+  }, [foodText, authenticated, close]);
+
+  const isWater  = authenticated && input.toLowerCase().startsWith("/water");
+  const waterMl  = parseWaterCommand(input);
+  const handleLogWater = useCallback(async (amount: number) => {
+    if (!authenticated) return;
+    const res = await fetch("/api/integrations/life", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "water", water_ml: amount }),
+    }).catch(() => null);
+    if (res?.ok) window.dispatchEvent(new CustomEvent("refreshLife"));
+    close();
+  }, [authenticated, close]);
 
   const isRecord   = input.toLowerCase().startsWith("/record");
   const recordText = input.replace(/^\/record\s*/i, "").trim();
@@ -161,7 +248,23 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
     close();
   }, [plainText, handleNavigate, recordQuery, close]);
 
-  const suppressFilter = isTodo || isRecord || isAlarm || isDim || isCamera || isDisplay || isLogin || isLogout || isClear || isJustSlash;
+  const suppressFilter =
+    isTodo || isRemind || isPursuit || isFood || isWater ||
+    isRecord || isAlarm || isDim || isCamera || isDisplay || isLogin || isLogout || isClear || isJustSlash;
+
+  const matchedContacts =
+    authenticated && plainText.length > 0 && !isCommand
+      ? contacts
+          .filter((c) => {
+            const lc = plainText.toLowerCase();
+            return (
+              c.name.toLowerCase().includes(lc) ||
+              (c.org && c.org.toLowerCase().includes(lc)) ||
+              c.emails.some((e) => e.toLowerCase().includes(lc))
+            );
+          })
+          .slice(0, 5)
+      : [];
 
   if (!open && !closing) return null;
 
@@ -169,7 +272,7 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
     <div className={`cmdk-overlay${closing ? " cmdk-overlay--closing" : ""}`} onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
       <Command className={`cmdk-dialog${closing ? " cmdk-dialog--closing" : ""}`} shouldFilter={!suppressFilter} loop>
         <Command.Input
-          placeholder="Search Google, or /todo · /record · /alarm · /camera · /display…"
+          placeholder="Search Google, or /todo · /remind · /pursuit · /food · /water · /record…"
           value={input}
           onValueChange={setInput}
           autoFocus
@@ -215,6 +318,91 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                 <span className="cmdk-icon">＋</span>
                 Add &quot;{todoText}&quot; to todos
               </Command.Item>
+            </Command.Group>
+          )}
+
+          {matchedContacts.length > 0 && (
+            <Command.Group heading="People">
+              {matchedContacts.map((c) => (
+                <Command.Item
+                  key={c.uid ?? `${c.name}-${c.emails[0] ?? ""}`}
+                  value={`person-${c.uid ?? c.name}`}
+                  onSelect={() => {
+                    if (c.emails[0]) {
+                      window.open(`mailto:${encodeURIComponent(c.emails[0])}`, "_blank");
+                    }
+                    close();
+                  }}
+                >
+                  <span className="cmdk-icon">◎</span>
+                  {c.name}
+                  <span className="cmdk-shortcut">{c.org ?? c.emails[0] ?? (c.birthday ? `bday ${c.birthday}` : "")}</span>
+                </Command.Item>
+              ))}
+            </Command.Group>
+          )}
+
+          {isRemind && (
+            <Command.Group heading="Reminders">
+              {remindText ? (
+                <Command.Item value="add-reminder" onSelect={handleAddReminder}>
+                  <span className="cmdk-icon">□</span>
+                  Remind: &quot;{remindText}&quot;
+                </Command.Item>
+              ) : (
+                <Command.Item value="remind-hint" onSelect={() => setInput("/remind ")}>
+                  <span className="cmdk-icon">□</span>
+                  /remind what to remember
+                </Command.Item>
+              )}
+            </Command.Group>
+          )}
+
+          {isPursuit && (
+            <Command.Group heading="Pursuits">
+              {pursuitText ? (
+                <Command.Item value="log-pursuit" onSelect={handleLogPursuit}>
+                  <span className="cmdk-icon">◆</span>
+                  Log pursuit &quot;{pursuitText}&quot; (20m)
+                </Command.Item>
+              ) : (
+                <Command.Item value="pursuit-hint" onSelect={() => setInput("/pursuit ")}>
+                  <span className="cmdk-icon">◆</span>
+                  /pursuit name (logs 20m)
+                </Command.Item>
+              )}
+            </Command.Group>
+          )}
+
+          {isFood && (
+            <Command.Group heading="Food">
+              {foodText ? (
+                <Command.Item value="log-food" onSelect={handleLogFood}>
+                  <span className="cmdk-icon">○</span>
+                  Log food: &quot;{foodText}&quot;
+                </Command.Item>
+              ) : (
+                <Command.Item value="food-hint" onSelect={() => setInput("/food ")}>
+                  <span className="cmdk-icon">○</span>
+                  /food description
+                </Command.Item>
+              )}
+            </Command.Group>
+          )}
+
+          {isWater && (
+            <Command.Group heading="Water">
+              {waterMl !== null ? (
+                <Command.Item value="log-water" onSelect={() => handleLogWater(waterMl)}>
+                  <span className="cmdk-icon">◡</span>
+                  Log {waterMl}ml water
+                </Command.Item>
+              ) : (
+                <Command.Item value="water-hint" onSelect={() => setInput("/water 250")}>
+                  <span className="cmdk-icon">◡</span>
+                  /water 250 (ml)
+                </Command.Item>
+              )}
             </Command.Group>
           )}
 
@@ -351,6 +539,26 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                 <span className="cmdk-icon">＋</span>
                 /todo — Add a todo
               </Command.Item>
+              {authenticated && (
+                <>
+                  <Command.Item value="cmd-remind" onSelect={() => setInput("/remind ")}>
+                    <span className="cmdk-icon">□</span>
+                    /remind — Add a CalDAV reminder
+                  </Command.Item>
+                  <Command.Item value="cmd-pursuit" onSelect={() => setInput("/pursuit ")}>
+                    <span className="cmdk-icon">◆</span>
+                    /pursuit — Log a pursuit (20m)
+                  </Command.Item>
+                  <Command.Item value="cmd-food" onSelect={() => setInput("/food ")}>
+                    <span className="cmdk-icon">○</span>
+                    /food — Log food
+                  </Command.Item>
+                  <Command.Item value="cmd-water" onSelect={() => setInput("/water 250")}>
+                    <span className="cmdk-icon">◡</span>
+                    /water — Log water (ml)
+                  </Command.Item>
+                </>
+              )}
               <Command.Item value="cmd-record" onSelect={() => setInput("/record ")}>
                 <span className="cmdk-icon">▶</span>
                 /record — Start/stop timer
@@ -394,7 +602,7 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
             </Command.Group>
           )}
 
-          {!isTodo && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
+          {!isTodo && !isRemind && !isPursuit && !isFood && !isWater && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
             <Command.Group heading="Go to">
               {quickLinks.map((link) => (
                 <Command.Item
@@ -410,7 +618,7 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
             </Command.Group>
           )}
 
-          {!isTodo && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
+          {!isTodo && !isRemind && !isPursuit && !isFood && !isWater && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
             <Command.Group heading="Actions">
               {!authenticated && (
                 <Command.Item value="login" onSelect={() => { window.location.href = "/api/auth/callback"; close(); }}>

@@ -31,4 +31,10 @@ export const modules = {
   /** Webcam capture + recent-visitor strip. Also gates the camera commands
    *  in the ⌘K palette. */
   cameraMonitor: false,
+  /** Pursuits, health/sleep/steps, food & water panel (owner auth + LIFE_API_TOKEN). */
+  momentum: true,
+  /** Bidirectional CalDAV VTODO reminders widget (owner auth). */
+  reminders: true,
+  /** CardDAV birthdays + Life catch-ups & friends locations panel (owner auth). */
+  people: true,
 } as const;
