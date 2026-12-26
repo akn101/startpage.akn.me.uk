@@ -6,147 +6,200 @@ import { getGeo } from "@/lib/geo";
 interface WeatherData { temp: number; windspeed: number; code: number; city?: string }
 interface CalEvent { uid: string; summary: string; start: string; end: string; allDay: boolean }
 interface Alarm { id: string; time: string; label: string; enabled: boolean }
-
-function weatherSymbol(code: number): string {
-  if (code === 0)  return "○";
-  if (code <= 2)   return "◑";
-  if (code === 3)  return "●";
-  if (code <= 49)  return "≋";
-  if (code <= 57)  return "·";
-  if (code <= 67)  return "▽";
-  if (code <= 77)  return "❄";
-  if (code <= 82)  return "▿";
-  if (code <= 99)  return "↯";
-  return "—";
+interface MacMusicState {
+  playing?: boolean;
+  track?: { title?: string; artist?: string } | null;
+  title?: string;
+  artist?: string;
 }
 
 function weatherLabel(code: number): string {
-  if (code === 0)  return "Clear";
-  if (code <= 2)   return "Partly cloudy";
-  if (code === 3)  return "Overcast";
-  if (code <= 49)  return "Fog";
-  if (code <= 57)  return "Drizzle";
-  if (code <= 67)  return "Rain";
-  if (code <= 77)  return "Snow";
-  if (code <= 82)  return "Showers";
-  if (code <= 99)  return "Thunderstorm";
-  return "—";
+  if (code === 0) return "Clear";
+  if (code <= 2) return "Partly cloudy";
+  if (code === 3) return "Overcast";
+  if (code <= 49) return "Fog";
+  if (code <= 57) return "Drizzle";
+  if (code <= 67) return "Rain";
+  if (code <= 77) return "Snow";
+  if (code <= 82) return "Showers";
+  if (code <= 99) return "Storm";
+  return "Unknown";
 }
 
-async function loadWeather(): Promise<WeatherData> {
-  const geo = await getGeo();
-  const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${geo.latitude}&longitude=${geo.longitude}&current=temperature_2m,weathercode,windspeed_10m&temperature_unit=celsius`);
-  const d = await res.json();
-  return { temp: Math.round(d.current.temperature_2m), windspeed: Math.round(d.current.windspeed_10m), code: d.current.weathercode, city: geo.city };
+function fmtTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
-function fmtTime(iso: string) {
-  return new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-}
-
-export default function GlancePanel() {
-  const [now, setNow] = useState(new Date());
+export default function GlancePanel({ showSeconds = false }: { showSeconds?: boolean }) {
+  const [now, setNow] = useState(() => new Date());
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [nextEvent, setNextEvent] = useState<CalEvent | null>(null);
+  const [calState, setCalState] = useState<"ok" | "auth" | "err">("ok");
   const [nextAlarm, setNextAlarm] = useState<Alarm | null>(null);
+  const [nowPlaying, setNowPlaying] = useState<string | null>(null);
+  const [updated, setUpdated] = useState(() => new Date());
+
+  // Default to minute-boundary ticks to eliminate 1Hz e-ink flicker
+  useEffect(() => {
+    if (showSeconds) {
+      const id = setInterval(() => setNow(new Date()), 1000);
+      return () => clearInterval(id);
+    }
+    let timeoutId: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const ms = 60_000 - (Date.now() % 60_000) + 25;
+      timeoutId = setTimeout(() => {
+        setNow(new Date());
+        schedule();
+      }, ms);
+    };
+    setNow(new Date());
+    schedule();
+    return () => clearTimeout(timeoutId);
+  }, [showSeconds]);
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(id);
-  }, []);
+    const load = async () => {
+      const weatherTask = (async () => {
+        const geo = await getGeo();
+        const res = await fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${geo.latitude}&longitude=${geo.longitude}&current=temperature_2m,weathercode,windspeed_10m&temperature_unit=celsius`
+        );
+        if (!res.ok) throw new Error("weather");
+        const d = await res.json();
+        return {
+          temp: Math.round(d.current.temperature_2m),
+          windspeed: Math.round(d.current.windspeed_10m),
+          code: d.current.weathercode,
+          city: geo.city,
+        } as WeatherData;
+      })();
 
-  const load = async () => {
-    const [w, cal, alarms] = await Promise.allSettled([
-      loadWeather(),
-      fetch("/api/integrations/calendar").then((r) => r.json()),
-      fetch("/api/data/alarms").then((r) => r.json()),
-    ]);
-    if (w.status === "fulfilled") setWeather(w.value);
-    if (cal.status === "fulfilled") {
-      const raw = cal.value;
-      const events: CalEvent[] = Array.isArray(raw) ? raw : (raw.events ?? []);
-      setNextEvent(events[0] ?? null);
-    }
-    if (alarms.status === "fulfilled") {
-      const raw = alarms.value;
-      const list: Alarm[] = Array.isArray(raw) ? raw : (raw.alarms ?? []);
-      const enabled = list.filter((a) => a.enabled).sort((a, b) => a.time.localeCompare(b.time));
-      setNextAlarm(enabled[0] ?? null);
-    }
-  };
+      const [w, cal, alarms, music] = await Promise.allSettled([
+        weatherTask,
+        fetch("/api/integrations/calendar", { cache: "no-store" }),
+        fetch("/api/data/alarms", { cache: "no-store" }),
+        fetch("/api/music/mac", { cache: "no-store" }),
+      ]);
 
-  useEffect(() => {
+      if (w.status === "fulfilled") setWeather(w.value);
+
+      if (cal.status === "fulfilled") {
+        if (cal.value.status === 401 || cal.value.status === 423) {
+          setCalState("auth");
+          setNextEvent(null);
+        } else if (!cal.value.ok) {
+          setCalState("err");
+        } else {
+          const raw = await cal.value.json().catch(() => null);
+          const events: CalEvent[] = Array.isArray(raw) ? raw : (raw?.events ?? []);
+          setCalState("ok");
+          setNextEvent(events[0] ?? null);
+        }
+      } else {
+        setCalState("err");
+      }
+
+      if (alarms.status === "fulfilled" && alarms.value.ok) {
+        const raw = await alarms.value.json().catch(() => null);
+        const list: Alarm[] = Array.isArray(raw) ? raw : (raw?.alarms ?? []);
+        const enabled = list.filter((a) => a.enabled).sort((a, b) => a.time.localeCompare(b.time));
+        setNextAlarm(enabled[0] ?? null);
+      }
+
+      if (music.status === "fulfilled" && music.value.ok) {
+        const m = (await music.value.json().catch(() => null)) as MacMusicState | null;
+        const title = m?.track?.title ?? m?.title;
+        const artist = m?.track?.artist ?? m?.artist;
+        setNowPlaying(m?.playing && title ? (artist ? `${title} — ${artist}` : title) : null);
+      } else {
+        setNowPlaying(null);
+      }
+
+      setUpdated(new Date());
+    };
+
     load();
     const id = setInterval(load, 5 * 60 * 1000);
     return () => clearInterval(id);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   const timeStr = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  const secStr  = String(now.getSeconds()).padStart(2, "0");
-  const dateStr = now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  const secStr = String(now.getSeconds()).padStart(2, "0");
+  const dateStr = now.toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+  const updStr = updated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
   return (
     <>
-      <div className="display-title-bar">
-        <div className="display-title-bar-left">Glance</div>
-        <div className="display-title-bar-right">startpage</div>
-      </div>
+      <header className="eink-header">
+        <span className="eink-header-title">Glance</span>
+        <span className="eink-header-meta">Updated {updStr}</span>
+      </header>
 
-      <div className="display-glance-grid">
-        {/* Clock */}
-        <div className="display-glance-cell display-glance-cell--clock">
-          <div className="display-glance-label">Time</div>
-          <div className="display-glance-clock">
+      <div className="eink-glance-grid">
+        <div className="eink-cell eink-cell--invert">
+          <div className="eink-cell-label">Time</div>
+          <div className="eink-clock">
             {timeStr}
-            <span style={{ fontSize: "35%", color: "#aaa", marginLeft: "0.15em" }}>{secStr}</span>
+            {showSeconds && <span className="eink-clock-sec">:{secStr}</span>}
           </div>
-          <div style={{ fontSize: "0.7rem", color: "#555", marginTop: "0.15rem" }}>{dateStr}</div>
+          <div className="eink-date">{dateStr}</div>
         </div>
 
-        {/* Weather */}
-        <div className="display-glance-cell">
-          <div className="display-glance-label">Weather</div>
+        <div className="eink-cell">
+          <div className="eink-cell-label">Weather</div>
           {weather ? (
             <>
-              <div className="display-glance-value" style={{ fontSize: "1.6rem", fontWeight: 200 }}>
-                {weatherSymbol(weather.code)} {weather.temp}°C
-              </div>
-              <div style={{ fontSize: "0.7rem", color: "#555", marginTop: "0.15rem" }}>
-                {weatherLabel(weather.code)}{weather.city ? ` · ${weather.city}` : ""}
+              <div className="eink-big-val">{weather.temp}°C · {weatherLabel(weather.code)}</div>
+              <div className="eink-sub-val">
+                {weather.city ? `${weather.city} · ` : ""}Wind {weather.windspeed} km/h
               </div>
             </>
           ) : (
-            <div className="display-glance-value" style={{ color: "#aaa" }}>—</div>
+            <div className="eink-state">Weather unavailable</div>
           )}
         </div>
 
-        {/* Next event */}
-        <div className="display-glance-cell">
-          <div className="display-glance-label">Next event</div>
-          {nextEvent ? (
+        <div className="eink-cell">
+          <div className="eink-cell-label">Next event</div>
+          {calState === "auth" ? (
+            <div className="eink-state">Sign in at /access</div>
+          ) : calState === "err" ? (
+            <div className="eink-state">Calendar unavailable</div>
+          ) : nextEvent ? (
             <>
-              <div className="display-glance-value">{nextEvent.summary}</div>
-              <div style={{ fontSize: "0.7rem", color: "#555", marginTop: "0.15rem" }}>
-                {nextEvent.allDay ? "all day" : fmtTime(nextEvent.start)}
+              <div className="eink-big-val">{nextEvent.summary}</div>
+              <div className="eink-sub-val">
+                {nextEvent.allDay ? "All day" : fmtTime(nextEvent.start)}
               </div>
             </>
           ) : (
-            <div className="display-glance-value" style={{ color: "#aaa" }}>Nothing scheduled</div>
+            <div className="eink-state">No upcoming events</div>
           )}
         </div>
 
-        {/* Next alarm */}
-        <div className="display-glance-cell">
-          <div className="display-glance-label">Next alarm</div>
-          {nextAlarm ? (
+        <div className="eink-cell">
+          <div className="eink-cell-label">{nowPlaying ? "Now playing" : "Next alarm"}</div>
+          {nowPlaying ? (
             <>
-              <div className="display-glance-value">{nextAlarm.time}</div>
-              {nextAlarm.label && (
-                <div style={{ fontSize: "0.7rem", color: "#555", marginTop: "0.15rem" }}>{nextAlarm.label}</div>
+              <div className="eink-big-val">{nowPlaying}</div>
+              {nextAlarm && (
+                <div className="eink-sub-val">Alarm {nextAlarm.time}{nextAlarm.label ? ` · ${nextAlarm.label}` : ""}</div>
               )}
             </>
+          ) : nextAlarm ? (
+            <>
+              <div className="eink-big-val">{nextAlarm.time}</div>
+              <div className="eink-sub-val">{nextAlarm.label || "Alarm set"}</div>
+            </>
           ) : (
-            <div className="display-glance-value" style={{ color: "#aaa" }}>No alarm set</div>
+            <div className="eink-state">No active alarms</div>
           )}
         </div>
       </div>

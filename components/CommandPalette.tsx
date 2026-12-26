@@ -144,6 +144,21 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
     close();
   }, [remindText, authenticated, close]);
 
+  // /mind <thought> → the PIN-gated Mind panel (keeps /remind for CalDAV reminders)
+  const isMind   = /^\/mind\s/i.test(input);
+  const mindText = input.replace(/^\/mind\s*/i, "").trim();
+  const [mindMsg, setMindMsg] = useState("");
+  const handleAddMind = useCallback(async () => {
+    if (!mindText) return;
+    const r = await fetch("/api/mind", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "thought", text: mindText }) });
+    if (r.status === 423) { setMindMsg("Locked — open the Mind panel and enter your PIN, then try again."); return; }
+    if (!r.ok) { setMindMsg(`Couldn't save (${r.status})`); return; }
+    window.dispatchEvent(new Event("mindChanged"));
+    setMindMsg(""); close();
+  }, [mindText, close]);
+
+  const isBrief = /^\/brief\b/i.test(input);
+
   const isPursuit   = authenticated && input.toLowerCase().startsWith("/pursuit");
   const pursuitText = input.replace(/^\/pursuit\s*/i, "").trim();
   const handleLogPursuit = useCallback(async () => {
@@ -249,7 +264,7 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
   }, [plainText, handleNavigate, recordQuery, close]);
 
   const suppressFilter =
-    isTodo || isRemind || isPursuit || isFood || isWater ||
+    isBrief || isMind || isTodo || isRemind || isPursuit || isFood || isWater ||
     isRecord || isAlarm || isDim || isCamera || isDisplay || isLogin || isLogout || isClear || isJustSlash;
 
   const matchedContacts =
@@ -318,6 +333,24 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                 <span className="cmdk-icon">＋</span>
                 Add &quot;{todoText}&quot; to todos
               </Command.Item>
+            </Command.Group>
+          )}
+
+          {isBrief && (
+            <Command.Group heading="Mind">
+              <Command.Item value="brief" onSelect={() => { window.dispatchEvent(new Event("mindBrief")); close(); }}>
+                <span className="cmdk-icon">☀</span>Morning brief
+              </Command.Item>
+            </Command.Group>
+          )}
+
+          {isMind && mindText && (
+            <Command.Group heading="Mind">
+              <Command.Item value="add-mind" onSelect={handleAddMind}>
+                <span className="cmdk-icon">·</span>
+                On my mind: &quot;{mindText}&quot;
+              </Command.Item>
+              {mindMsg && <Command.Item value="mind-msg" disabled>{mindMsg}</Command.Item>}
             </Command.Group>
           )}
 
@@ -602,7 +635,7 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
             </Command.Group>
           )}
 
-          {!isTodo && !isRemind && !isPursuit && !isFood && !isWater && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
+          {!isBrief && !isMind && !isTodo && !isRemind && !isPursuit && !isFood && !isWater && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
             <Command.Group heading="Go to">
               {quickLinks.map((link) => (
                 <Command.Item
@@ -618,8 +651,13 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
             </Command.Group>
           )}
 
-          {!isTodo && !isRemind && !isPursuit && !isFood && !isWater && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
+          {!isBrief && !isMind && !isTodo && !isRemind && !isPursuit && !isFood && !isWater && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
             <Command.Group heading="Actions">
+              <Command.Item value="open tv mode" onSelect={() => { window.location.href = "/tv"; close(); }}>
+                <span className="cmdk-icon">▣</span>
+                TV mode
+                <span className="cmdk-shortcut">/tv</span>
+              </Command.Item>
               {!authenticated && (
                 <Command.Item value="login" onSelect={() => { window.location.href = "/api/auth/callback"; close(); }}>
                   <span className="cmdk-icon">→</span>

@@ -7,6 +7,10 @@ vi.mock("@/lib/auth", () => ({
     mockAuthed
       ? null
       : Response.json({ error: "Unauthorized" }, { status: 401, headers: { "Cache-Control": "no-store" } }),
+  requireOwner: async () =>
+    mockAuthed
+      ? { uid: "owner" }
+      : Response.json({ error: "Unauthorized" }, { status: 401, headers: { "Cache-Control": "no-store" } }),
   isAuthenticated: async () => mockAuthed,
 }));
 

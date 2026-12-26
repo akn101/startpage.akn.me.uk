@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/context/AuthContext";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
+import TvMode from "@/components/tv/TvMode";
 
 export const metadata: Metadata = {
   title: "Startpage",
@@ -49,7 +50,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body><AuthProvider>{children}</AuthProvider><ServiceWorkerRegister /></body>
+      <body><AuthProvider>{children}</AuthProvider><ServiceWorkerRegister /><TvMode /></body>
     </html>
   );
 }
