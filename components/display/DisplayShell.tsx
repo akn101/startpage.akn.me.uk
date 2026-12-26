@@ -1,23 +1,61 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import GlancePanel      from "./panels/GlancePanel";
-import MorningPanel     from "./panels/MorningPanel";
-import DashboardPanel   from "./panels/DashboardPanel";
-import DevPanel         from "./panels/DevPanel";
-import HackerNewsPanel  from "./panels/HackerNewsPanel";
-import FocusPanel       from "./panels/FocusPanel";
+import Link from "next/link";
+import GlancePanel from "./panels/GlancePanel";
+import BriefHealthPanel from "./panels/BriefHealthPanel";
+import SchedulePanel from "./panels/SchedulePanel";
+import DevPanel from "./panels/DevPanel";
+import HackerNewsPanel from "./panels/HackerNewsPanel";
+import FocusPanel from "./panels/FocusPanel";
+import "./display.css";
 
-interface PanelConfig { name: string; component: React.ComponentType; defaultMs: number }
+type PaperMode = "paper" | "pure";
 
-// 6 panels — Dashboard combines Tasks+Productivity, Dev combines Projects+GitHub
+interface PanelConfig {
+  id: string;
+  label: string;
+  defaultMs: number;
+  render: (props: { showSeconds: boolean }) => React.ReactNode;
+}
+
 const PANELS: PanelConfig[] = [
-  { name: "Glance",      component: GlancePanel,     defaultMs: 25_000 },
-  { name: "Morning",     component: MorningPanel,    defaultMs: 28_000 },
-  { name: "Dashboard",   component: DashboardPanel,  defaultMs: 22_000 },
-  { name: "Dev",         component: DevPanel,        defaultMs: 22_000 },
-  { name: "HackerNews",  component: HackerNewsPanel, defaultMs: 25_000 },
-  { name: "Focus",       component: FocusPanel,      defaultMs: 15_000 },
+  {
+    id: "glance",
+    label: "Glance",
+    defaultMs: 30_000,
+    render: ({ showSeconds }) => <GlancePanel showSeconds={showSeconds} />,
+  },
+  {
+    id: "brief",
+    label: "Brief",
+    defaultMs: 32_000,
+    render: () => <BriefHealthPanel />,
+  },
+  {
+    id: "schedule",
+    label: "Schedule",
+    defaultMs: 28_000,
+    render: () => <SchedulePanel />,
+  },
+  {
+    id: "dev",
+    label: "Dev",
+    defaultMs: 28_000,
+    render: () => <DevPanel />,
+  },
+  {
+    id: "hn",
+    label: "HN",
+    defaultMs: 28_000,
+    render: () => <HackerNewsPanel />,
+  },
+  {
+    id: "focus",
+    label: "Focus",
+    defaultMs: 45_000,
+    render: () => <FocusPanel />,
+  },
 ];
 
 interface Props {
@@ -26,12 +64,38 @@ interface Props {
 
 export default function DisplayShell({ inline = false }: Props) {
   const [current, setCurrent] = useState(0);
-  const [paused, setPaused]   = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [paper, setPaper] = useState<PaperMode>("paper");
+  const [showSeconds, setShowSeconds] = useState(false);
+  const [globalOverride, setGlobalOverride] = useState(0);
 
-  const globalOverride =
-    typeof window !== "undefined"
-      ? Number(localStorage.getItem("sp_display_interval") || 0)
-      : 0;
+  useEffect(() => {
+    try {
+      const savedPaper = localStorage.getItem("sp_display_paper");
+      if (savedPaper === "pure" || savedPaper === "paper") setPaper(savedPaper);
+      if (localStorage.getItem("sp_display_seconds") === "1") setShowSeconds(true);
+      const savedInterval = Number(localStorage.getItem("sp_display_interval") || 0);
+      if (Number.isFinite(savedInterval) && savedInterval > 0) setGlobalOverride(savedInterval);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const togglePaper = useCallback(() => {
+    setPaper((prev) => {
+      const next: PaperMode = prev === "paper" ? "pure" : "paper";
+      try { localStorage.setItem("sp_display_paper", next); } catch {}
+      return next;
+    });
+  }, []);
+
+  const toggleSeconds = useCallback(() => {
+    setShowSeconds((prev) => {
+      const next = !prev;
+      try { localStorage.setItem("sp_display_seconds", next ? "1" : "0"); } catch {}
+      return next;
+    });
+  }, []);
 
   const durationForPanel = useCallback(
     (idx: number) => (globalOverride > 0 ? globalOverride : PANELS[idx].defaultMs),
@@ -42,18 +106,27 @@ export default function DisplayShell({ inline = false }: Props) {
     setCurrent((c) => (c + 1) % PANELS.length);
   }, []);
 
-  // Per-panel timeout — restarts whenever current or paused changes
   useEffect(() => {
     if (paused) return;
     const id = setTimeout(advance, durationForPanel(current));
     return () => clearTimeout(id);
   }, [current, paused, advance, durationForPanel]);
 
-  // Arrow key navigation
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowRight") setCurrent((c) => (c + 1) % PANELS.length);
-      if (e.key === "ArrowLeft")  setCurrent((c) => (c - 1 + PANELS.length) % PANELS.length);
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowRight") {
+        setCurrent((c) => (c + 1) % PANELS.length);
+      } else if (e.key === "ArrowLeft") {
+        setCurrent((c) => (c - 1 + PANELS.length) % PANELS.length);
+      } else if (e.code === "Space") {
+        e.preventDefault();
+        setPaused((p) => !p);
+      } else if (/^[1-6]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (idx >= 0 && idx < PANELS.length) setCurrent(idx);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -62,35 +135,73 @@ export default function DisplayShell({ inline = false }: Props) {
   return (
     <div
       className={inline ? "display-root-inline" : "display-root"}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
+      data-paper={paper}
     >
-      {/* All panels mounted simultaneously so data pre-loads; inactive ones are hidden */}
       <div className="display-panel">
-        {PANELS.map((p, i) => {
-          const PanelComponent = p.component;
-          return (
-            <div
-              key={p.name}
-              className="display-panel-slot"
-              style={{ display: i === current ? "flex" : "none" }}
-            >
-              <PanelComponent />
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="display-dots">
         {PANELS.map((p, i) => (
-          <button
-            key={p.name}
-            className={`display-dot${i === current ? " display-dot--active" : ""}`}
-            onClick={() => setCurrent(i)}
-            aria-label={`Go to ${p.name} panel`}
-          />
+          <div
+            key={p.id}
+            className="display-panel-slot"
+            style={{ display: i === current ? "flex" : "none" }}
+          >
+            {p.render({ showSeconds })}
+          </div>
         ))}
       </div>
+
+      <footer className="eink-footer" aria-label="Display controls">
+        <div className="eink-tabs" role="tablist" aria-label="Display panels">
+          {PANELS.map((p, i) => (
+            <button
+              key={p.id}
+              type="button"
+              role="tab"
+              aria-selected={i === current}
+              className={`eink-tab${i === current ? " eink-tab--active" : ""}`}
+              onClick={() => setCurrent(i)}
+            >
+              {i + 1} {p.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="eink-controls">
+          <button
+            type="button"
+            className={`eink-ctrl${paused ? " eink-ctrl--active" : ""}`}
+            onClick={() => setPaused((p) => !p)}
+            title="Pause or resume rotation (Space)"
+          >
+            {paused ? "Paused" : "Auto"}
+          </button>
+          <button
+            type="button"
+            className="eink-ctrl"
+            onClick={togglePaper}
+            title="Switch matte paper or pure white e-ink contrast"
+          >
+            {paper === "paper" ? "Paper" : "Pure"}
+          </button>
+          <button
+            type="button"
+            className={`eink-ctrl${showSeconds ? " eink-ctrl--active" : ""}`}
+            onClick={toggleSeconds}
+            title="Toggle 1Hz seconds (off by default to reduce e-ink ghosting)"
+          >
+            1s
+          </button>
+          {!inline && (
+            <>
+              <Link href="/" className="eink-ctrl">
+                Home
+              </Link>
+              <Link href="/tv" className="eink-ctrl">
+                TV
+              </Link>
+            </>
+          )}
+        </div>
+      </footer>
     </div>
   );
 }

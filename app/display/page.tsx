@@ -9,7 +9,7 @@ const DisplayShell = dynamic(
 
 export default function DisplayPage() {
   return (
-    <div style={{ minHeight: "100vh", background: "#fff" }}>
+    <div style={{ minHeight: "100vh", background: "#f6f5f0" }}>
       <DisplayShell />
     </div>
   );

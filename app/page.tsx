@@ -28,6 +28,7 @@ const MiniClock        = dynamic(() => import("@/components/MiniClock"),        
 const Assignments      = dynamic(() => import("@/components/Assignments"),       { ssr: false });
 const HackerNews       = dynamic(() => import("@/components/HackerNews"),        { ssr: false });
 const ThoughtsFeed     = dynamic(() => import("@/components/ThoughtsFeed"),      { ssr: false });
+const Mind             = dynamic(() => import("@/components/Mind"),              { ssr: false });
 const DisplayShell     = dynamic(() => import("@/components/display/DisplayShell"), { ssr: false });
 const ExamCountdown      = dynamic(() => import("@/components/ExamCountdown"),        { ssr: false });
 const RemindersWidget    = dynamic(() => import("@/components/RemindersWidget"),      { ssr: false });
@@ -313,6 +314,10 @@ export default function Page() {
               <div className={`bento-slot bento-thoughts${!((modules.momentum || modules.people) && authenticated) ? " bento-thoughts-wide" : ""}`}>
                 <ThoughtsFeed />
               </div>
+
+              {authenticated && (
+                <div className="bento-slot bento-full"><Mind /></div>
+              )}
 
               {modules.cameraMonitor && (
                 <div className="bento-slot bento-full"><RecentVisitors /></div>
