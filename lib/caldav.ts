@@ -109,6 +109,63 @@ export function resolveCaldavHref(href: string): string | null {
   return resolved.toString();
 }
 
+function isSafeHttpUrl(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function zonedLocalToUtcIso(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+  tzid: string
+): string | null {
+  const guessUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+  if (Number.isNaN(guessUtc)) return null;
+  try {
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tzid,
+      hour12: false,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    const offsetAt = (ms: number): number => {
+      const parts = fmt.formatToParts(new Date(ms));
+      const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? "0");
+      const h = get("hour") === 24 ? 0 : get("hour");
+      const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), h, get("minute"), get("second"));
+      return asUtc - ms;
+    };
+    const first = guessUtc - offsetAt(guessUtc);
+    const second = guessUtc - offsetAt(first);
+    return new Date(second).toISOString();
+  } catch {
+    return new Date(guessUtc).toISOString();
+  }
+}
+
+function extractTzid(params: string): string | null {
+  const match = /(?:^|;)TZID=(?:"([^"]+)"|([^;]+))/i.exec(params);
+  const tz = (match?.[1] ?? match?.[2] ?? "").trim();
+  return tz || null;
+}
+
 // ── Discover calendar collections via PROPFIND ─────────────────────────────
 async function discoverCalendars(): Promise<string[]> {
   const body = `<?xml version="1.0" encoding="UTF-8"?>
@@ -116,6 +173,7 @@ async function discoverCalendars(): Promise<string[]> {
   <d:prop>
     <d:resourcetype/>
     <d:displayname/>
+    <c:supported-calendar-component-set/>
   </d:prop>
 </d:propfind>`;
 
@@ -127,40 +185,56 @@ async function discoverCalendars(): Promise<string[]> {
       Depth: "1",
     },
     body,
+    signal: AbortSignal.timeout(CALDAV_TIMEOUT_MS),
   });
 
   if (!res.ok) return [];
   const xml = await res.text();
+  const baseNormalized = normalizeCollectionUrl(cfg().url);
+  const basePath = new URL(baseNormalized).pathname;
 
-  // Extract hrefs of calendar collections
+  // Parse each <d:response> independently so non-calendar collections
+  // (inbox/outbox/proxy) and VTODO-only task lists are never queried as VEVENTs.
   const hrefs: string[] = [];
-  const hrefRe = /<[^:>]*:?href[^>]*>([^<]+)<\/[^>]+href>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = hrefRe.exec(xml)) !== null) {
-    const href = m[1].trim();
-    // Only include resources that have calendar resourcetype
-    if (xml.includes("<cal:calendar") || xml.includes(":calendar/>") || xml.includes(":calendar />")) {
-      if (href !== new URL(cfg().url).pathname && href.endsWith("/")) {
-        const resolved = resolveCaldavHref(href);
-        if (resolved) hrefs.push(resolved);
-      }
-    }
+  const respRe = /<[^>]*:?response\b[^>]*>([\s\S]*?)<\/[^>]*:?response>/gi;
+  let rm: RegExpExecArray | null;
+  while ((rm = respRe.exec(xml)) !== null) {
+    const block = rm[1];
+    const rtMatch = /<[^>]*:?resourcetype\b[^>]*>([\s\S]*?)<\/[^>]*:?resourcetype>/i.exec(block);
+    if (!rtMatch) continue;
+    const isCalendar = /<(?:[a-z0-9_-]+:)?calendar(?:\s[^>]*)?\/?>/i.test(rtMatch[1]);
+    if (!isCalendar) continue;
+
+    // Only exclude when explicit <comp name="..."/> entries exist and none is VEVENT
+    // (an empty <supported-calendar-component-set/> inside a 404 propstat should not skip).
+    const hasAnyComp = /<(?:[a-z0-9_-]+:)?comp\b[^>]*name\s*=\s*["'][^"']+["']/i.test(block);
+    const supportsVevent = /<(?:[a-z0-9_-]+:)?comp\b[^>]*name\s*=\s*["']VEVENT["']/i.test(block);
+    if (hasAnyComp && !supportsVevent) continue;
+
+    const hrefMatch = /<[^>]*:?href[^>]*>([^<]+)<\/[^>]*:?href>/i.exec(block);
+    if (!hrefMatch) continue;
+    const href = decodeXmlEntities(hrefMatch[1]).trim();
+    if (!href.endsWith("/")) continue;
+    const resolved = resolveCaldavHref(href);
+    if (!resolved) continue;
+    const normalized = normalizeCollectionUrl(resolved);
+    if (normalized !== baseNormalized) hrefs.push(normalized);
   }
 
-  // Fallback: include all sub-paths that look like calendar collections
+  // Fallback for servers that omit <resourcetype> calendar markers
   if (hrefs.length === 0) {
     const allHrefRe = /<[^>]*:?href[^>]*>([^<]+)<\/[^>]*:?href>/gi;
+    let m: RegExpExecArray | null;
     while ((m = allHrefRe.exec(xml)) !== null) {
-      const href = m[1].trim();
-      const base = new URL(cfg().url).pathname;
-      if (href !== base && href.startsWith(base) && href.endsWith("/")) {
+      const href = decodeXmlEntities(m[1]).trim();
+      if (href !== basePath && href.startsWith(basePath) && href.endsWith("/")) {
         const resolved = resolveCaldavHref(href);
-        if (resolved) hrefs.push(resolved);
+        if (resolved) hrefs.push(normalizeCollectionUrl(resolved));
       }
     }
   }
 
-  return hrefs;
+  return Array.from(new Set(hrefs));
 }
 
 // ── Fetch events from a single calendar via REPORT ─────────────────────────
@@ -198,6 +272,7 @@ async function fetchCalendarEvents(calPath: string, days: number): Promise<{ ok:
       Depth:          "1",
     },
     body,
+    signal: AbortSignal.timeout(CALDAV_TIMEOUT_MS),
   });
 
   if (!res.ok) {
@@ -206,18 +281,18 @@ async function fetchCalendarEvents(calPath: string, days: number): Promise<{ ok:
   }
   const xml = await res.text();
 
-  // Extract calendar-data CDATA sections
+  // Extract calendar-data sections (XML-decoded and CDATA-unwrapped)
   const icsBlocks: string[] = [];
   const re = /<[^>]*:?calendar-data[^>]*>([\s\S]*?)<\/[^>]*:?calendar-data>/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(xml)) !== null) {
-    icsBlocks.push(m[1].trim());
+    icsBlocks.push(decodeXmlEntities(m[1]).trim());
   }
   return { ok: true, blocks: icsBlocks };
 }
 
 // ── iCal parser ────────────────────────────────────────────────────────────
-interface CalEvent {
+export interface CalEvent {
   uid: string;
   summary: string;
   start: string;
@@ -227,62 +302,101 @@ interface CalEvent {
   joinUrl?: string;
 }
 
-function parseIcalDate(val: string): { iso: string; allDay: boolean } {
-  // Strip TZID= param if present
-  const v = val.includes(":") ? val.split(":").pop()! : val;
-  const allDay = v.length === 8;
-  if (allDay) {
-    return { iso: `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}T00:00:00.000Z`, allDay: true };
+export function parseIcalDate(val: string, params = ""): { iso: string; allDay: boolean } | null {
+  const v = val.trim();
+  if (!v) return null;
+
+  const isDateValue = /(?:^|;)VALUE=DATE(?:;|$)/i.test(params);
+  if (isDateValue || /^\d{8}$/.test(v)) {
+    const m = /^(\d{4})(\d{2})(\d{2})$/.exec(v);
+    if (!m) return null;
+    const d = new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00.000Z`);
+    if (Number.isNaN(d.getTime())) return null;
+    return { iso: d.toISOString(), allDay: true };
   }
-  const s = v.replace("Z", "");
-  try {
-    const iso = new Date(
-      `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T${s.slice(9, 11)}:${s.slice(11, 13)}:${s.slice(13, 15)}Z`
-    ).toISOString();
-    return { iso, allDay: false };
-  } catch {
-    return { iso: new Date().toISOString(), allDay: false };
+
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/i.exec(v);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s, zFlag] = m;
+  const tzid = zFlag ? null : extractTzid(params);
+  if (tzid) {
+    const iso = zonedLocalToUtcIso(Number(y), Number(mo), Number(d), Number(h), Number(mi), Number(s), tzid);
+    return iso ? { iso, allDay: false } : null;
   }
+
+  const dt = new Date(`${y}-${mo}-${d}T${h}:${mi}:${s}Z`);
+  if (Number.isNaN(dt.getTime())) return null;
+  return { iso: dt.toISOString(), allDay: false };
 }
 
-function parseIcsBlock(ics: string): CalEvent | null {
-  // Unfold lines
-  const text  = ics.replace(/\r\n[ \t]/g, "").replace(/\r\n/g, "\n");
-  const lines = text.split("\n");
+function splitIcalLine(raw: string): { header: string; val: string } | null {
+  let inQuotes = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '"') inQuotes = !inQuotes;
+    else if (ch === ":" && !inQuotes) {
+      return { header: raw.slice(0, i), val: raw.slice(i + 1) };
+    }
+  }
+  return null;
+}
+
+export function parseIcsBlock(ics: string): CalEvent | null {
+  const lines = unfoldIcal(ics);
 
   let inEvent = false;
+  let depth = 0;
+  let cancelled = false;
   const ev: Partial<CalEvent> = {};
 
   for (const raw of lines) {
-    if (raw === "BEGIN:VEVENT") { inEvent = true; continue; }
-    if (raw === "END:VEVENT")   { inEvent = false; break; }
+    const upper = raw.toUpperCase();
+    if (upper === "BEGIN:VEVENT") { inEvent = true; depth = 0; continue; }
     if (!inEvent) continue;
+    if (upper.startsWith("BEGIN:")) { depth++; continue; }
+    if (upper === "END:VEVENT" && depth === 0) { inEvent = false; break; }
+    if (upper.startsWith("END:")) { depth = Math.max(0, depth - 1); continue; }
+    if (depth > 0) continue; // Ignore nested VALARM properties
 
-    const colon = raw.indexOf(":");
-    if (colon === -1) continue;
-    const key = raw.slice(0, colon).toUpperCase();
-    const val = raw.slice(colon + 1);
+    const split = splitIcalLine(raw);
+    if (!split) continue;
+    const { header, val } = split;
+    const semi = header.indexOf(";");
+    const key = (semi === -1 ? header : header.slice(0, semi)).toUpperCase();
+    const params = semi === -1 ? "" : header.slice(semi + 1);
 
-    if (key === "UID")           ev.uid      = val;
-    if (key === "SUMMARY")       ev.summary  = val.replace(/\\,/g, ",").replace(/\\n/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-    if (key === "LOCATION")      ev.location = val.replace(/\\,/g, ",");
-    if (key === "URL")           ev.joinUrl  = val.trim();
-    if (key === "X-GOOGLE-CONFERENCE") ev.joinUrl = val.trim();
-    if (key === "DESCRIPTION" && !ev.joinUrl) {
-      const match = val.match(/https?:\/\/(?:[^\s\\]+\.)?(?:teams\.microsoft\.com|meet\.google\.com|zoom\.us|whereby\.com|webex\.com)[^\s\\]*/i);
-      if (match) ev.joinUrl = match[0].replace(/\\n.*/, "").trim();
-    }
-    if (key.startsWith("DTSTART")) {
-      const parsed  = parseIcalDate(val);
-      ev.start      = parsed.iso;
-      ev.allDay     = parsed.allDay;
-    }
-    if (key.startsWith("DTEND"))  {
-      ev.end = parseIcalDate(val).iso;
+    if (key === "STATUS" && val.trim().toUpperCase() === "CANCELLED") {
+      cancelled = true;
+    } else if (key === "UID") {
+      ev.uid = val.trim();
+    } else if (key === "SUMMARY") {
+      ev.summary = unescapeIcalText(val).replace(/\n/g, " ").trim();
+    } else if (key === "LOCATION") {
+      const loc = unescapeIcalText(val).replace(/\n/g, " ").trim();
+      if (loc) ev.location = loc;
+    } else if (key === "URL" || key === "X-GOOGLE-CONFERENCE") {
+      const safe = isSafeHttpUrl(unescapeIcalText(val));
+      if (safe) ev.joinUrl = safe;
+    } else if (key === "DESCRIPTION" && !ev.joinUrl) {
+      const desc = unescapeIcalText(val);
+      const match = desc.match(/https?:\/\/(?:[^\s]+\.)?(?:teams\.microsoft\.com|meet\.google\.com|zoom\.us|whereby\.com|webex\.com)[^\s]*/i);
+      if (match) {
+        const safe = isSafeHttpUrl(match[0]);
+        if (safe) ev.joinUrl = safe;
+      }
+    } else if (key === "DTSTART") {
+      const parsed = parseIcalDate(val, params);
+      if (parsed) {
+        ev.start = parsed.iso;
+        ev.allDay = parsed.allDay;
+      }
+    } else if (key === "DTEND") {
+      const parsed = parseIcalDate(val, params);
+      if (parsed) ev.end = parsed.iso;
     }
   }
 
-  if (!ev.uid || !ev.summary || !ev.start) return null;
+  if (cancelled || !ev.uid || !ev.summary || !ev.start) return null;
   return ev as CalEvent;
 }
 
@@ -315,19 +429,24 @@ export async function fetchCalendarPayload(opts: { days?: number; limit?: number
     const midnight  = new Date();
     midnight.setUTCHours(0, 0, 0, 0);
 
-    const events = icsBlocks
-      .map(parseIcsBlock)
-      .filter((e): e is CalEvent => {
-        if (!e) return false;
-        const t = new Date(e.start).getTime();
-        // All-day events sit at 00:00 — keep them for the whole of their day
-        const cutoff = e.allDay ? midnight.getTime() : now - 60_000;
-        return t >= cutoff && t <= weekAhead;
-      })
-      .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
-      .slice(0, limit);
+    const seenEvents = new Set<string>();
+    const events: CalEvent[] = [];
+    for (const e of icsBlocks.map(parseIcsBlock)) {
+      if (!e) continue;
+      const t = new Date(e.start).getTime();
+      if (Number.isNaN(t)) continue;
+      // All-day events sit at 00:00 — keep them for the whole of their day
+      const cutoff = e.allDay ? midnight.getTime() : now - 60_000;
+      if (t < cutoff || t > weekAhead) continue;
+      const dedupKey = `${e.uid}::${e.start}`;
+      if (seenEvents.has(dedupKey)) continue;
+      seenEvents.add(dedupKey);
+      events.push(e);
+    }
 
-    return { status: 200, body: { events, status: "ok", fetchedAt: new Date().toISOString() } };
+    events.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+
+    return { status: 200, body: { events: events.slice(0, limit), status: "ok", fetchedAt: new Date().toISOString() } };
   } catch (err) {
     console.error("CalDAV error:", err);
     return { status: 502, body: { events: [], status: "error" } };
@@ -435,10 +554,9 @@ function parseSingleVtodo(
     }
     if (depth > 0) continue; // Ignore nested VALARM properties
 
-    const colon = raw.indexOf(":");
-    if (colon === -1) continue;
-    const header = raw.slice(0, colon);
-    const val = raw.slice(colon + 1);
+    const split = splitIcalLine(raw);
+    if (!split) continue;
+    const { header, val } = split;
     const semi = header.indexOf(";");
     const key = (semi === -1 ? header : header.slice(0, semi)).toUpperCase();
 
