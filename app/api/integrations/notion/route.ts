@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAuth } from "@/lib/auth";
 
 // Same trap as the calendar route: with no dynamic API in the handler, Next 14
 // prerenders it at build time. The `revalidate` below doesn't rescue it either
@@ -7,6 +8,8 @@ export const dynamic  = "force-dynamic";
 export const revalidate = 0;
 
 export async function GET() {
+  const denied = await requireAuth();
+  if (denied) return denied;
   const token = process.env.NOTION_TOKEN;
   const dbId = process.env.NOTION_DATABASE_ID;
   if (!token || !dbId) return NextResponse.json({ tasks: [] });

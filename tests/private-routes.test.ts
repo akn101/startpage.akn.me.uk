@@ -41,6 +41,13 @@ describe("401 enforcement on new private routes", () => {
     expect((await GET(new Request("http://t/api/integrations/people"))).status).toBe(401);
   });
 
+  it("/api/integrations/github and /api/integrations/notion require owner auth (GET)", async () => {
+    const gh = await load("@/app/api/integrations/github/route");
+    const notion = await load("@/app/api/integrations/notion/route");
+    expect((await gh.GET()).status).toBe(401);
+    expect((await notion.GET()).status).toBe(401);
+  });
+
   it("/api/integrations/life requires owner auth (GET/POST)", async () => {
     const { GET, POST } = await load("@/app/api/integrations/life/route");
     expect((await GET()).status).toBe(401);

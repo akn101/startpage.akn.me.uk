@@ -75,6 +75,20 @@ export function resolveCarddavUrl(
 export function resolveCarddavHref(href: string, baseUrl: string): string | null {
   const trimmed = href.trim();
   if (!trimmed || /[\r\n]/.test(trimmed) || trimmed.startsWith("//")) return null;
+  let decodedTrimmed: string;
+  try {
+    decodedTrimmed = decodeURIComponent(trimmed);
+  } catch {
+    return null;
+  }
+  if (
+    trimmed.includes("..") ||
+    trimmed.includes("\\") ||
+    decodedTrimmed.includes("..") ||
+    decodedTrimmed.includes("\\")
+  ) {
+    return null;
+  }
   try {
     const base = new URL(baseUrl);
     if (base.protocol !== "https:" && base.protocol !== "http:") return null;
@@ -82,7 +96,9 @@ export function resolveCarddavHref(href: string, baseUrl: string): string | null
     if (resolved.protocol !== "https:" && resolved.protocol !== "http:") return null;
     if (resolved.username || resolved.password) return null;
     if (resolved.origin !== base.origin) return null;
-    if (trimmed.includes("..") || resolved.pathname.includes("..")) return null;
+    if (resolved.pathname.includes("..")) return null;
+    const decodedPath = decodeURIComponent(resolved.pathname);
+    if (decodedPath.includes("..") || decodedPath.includes("\\")) return null;
     resolved.hash = "";
     return resolved.toString();
   } catch {

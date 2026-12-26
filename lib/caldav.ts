@@ -90,8 +90,22 @@ export function resolveCaldavHref(href: string): string | null {
   const allowed = getAllowedOrigins();
   if (allowed.size === 0) return null;
 
-  // Reject protocol-relative URLs explicitly
+  // Reject protocol-relative URLs, traversal segments (raw or percent-encoded), backslashes, and malformed escapes
   if (trimmed.startsWith("//")) return null;
+  let decodedTrimmed: string;
+  try {
+    decodedTrimmed = decodeURIComponent(trimmed);
+  } catch {
+    return null;
+  }
+  if (
+    trimmed.includes("..") ||
+    trimmed.includes("\\") ||
+    decodedTrimmed.includes("..") ||
+    decodedTrimmed.includes("\\")
+  ) {
+    return null;
+  }
 
   let resolved: URL;
   try {
@@ -103,7 +117,14 @@ export function resolveCaldavHref(href: string): string | null {
   if (resolved.protocol !== "https:" && resolved.protocol !== "http:") return null;
   if (resolved.username || resolved.password) return null;
   if (!allowed.has(resolved.origin)) return null;
-  if (trimmed.includes("..") || resolved.pathname.includes("..")) return null;
+  if (resolved.pathname.includes("..")) return null;
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(resolved.pathname);
+  } catch {
+    return null;
+  }
+  if (decodedPath.includes("..") || decodedPath.includes("\\")) return null;
   // Clear fragments/queries so we never forward unexpected query strings
   resolved.hash = "";
   return resolved.toString();

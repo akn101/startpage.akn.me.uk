@@ -144,6 +144,11 @@ describe("Nextcloud CardDAV URL derivation", () => {
     expect(resolveCarddavHref("//evil.example/steal", base)).toBeNull();
     expect(resolveCarddavHref("https://u:p@cloud.akn.me.uk/addressbooks/", base)).toBeNull();
     expect(resolveCarddavHref("../secret/", base)).toBeNull();
+    expect(resolveCarddavHref("/remote.php/dav/%2e%2e/secret/", base)).toBeNull();
+    expect(resolveCarddavHref("/remote.php/dav/%2E%2E/secret/", base)).toBeNull();
+    expect(resolveCarddavHref("/remote.php/dav/\\evil", base)).toBeNull();
+    expect(resolveCarddavHref("/remote.php/dav/%5cevil", base)).toBeNull();
+    expect(resolveCarddavHref("/remote.php/dav/%E0%A4%A", base)).toBeNull();
     expect(resolveCarddavHref("javascript:alert(1)", base)).toBeNull();
     expect(resolveCarddavHref("/ok\r\nX-Injected: true", base)).toBeNull();
   });

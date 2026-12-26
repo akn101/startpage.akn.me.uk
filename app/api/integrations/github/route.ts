@@ -1,3 +1,5 @@
+import { requireAuth } from "@/lib/auth";
+
 export const dynamic = "force-dynamic";
 
 const GH_TOKEN = process.env.GITHUB_TOKEN!;
@@ -38,6 +40,8 @@ async function graphql<T>(query: string): Promise<T | null> {
 }
 
 export async function GET() {
+  const denied = await requireAuth();
+  if (denied) return denied;
   if (!GH_TOKEN) return Response.json({ prs: [], reviews: [], issues: [], repos: [] });
 
   const query = `{

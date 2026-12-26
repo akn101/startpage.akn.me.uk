@@ -206,10 +206,20 @@ describe("notify", () => {
     expect((await POST(json(url, "POST", { title: "hi" }))).status).toBe(400);
   });
   it("legacy /api/notify still works and maps unknown sources to other", async () => {
-    process.env.NOTIFY_API_KEY = "nk";
+    delete process.env.NOTIFY_API_KEY;
     const { POST } = await load("@/app/api/notify/route");
-    const req = new Request("http://t/api/notify", { method: "POST", headers: { "x-api-key": "nk" }, body: JSON.stringify({ title: "a", body: "b", source: "weird" }) });
-    expect((await POST(req as any)).status).toBe(200);
+    const mk = (key?: string) =>
+      new Request("http://t/api/notify", {
+        method: "POST",
+        headers: key ? { "x-api-key": key } : {},
+        body: JSON.stringify({ title: "a", body: "b", source: "weird" }),
+      });
+    expect((await POST(mk("nk") as any)).status).toBe(401);
+    process.env.NOTIFY_API_KEY = "nk";
+    expect((await POST(mk() as any)).status).toBe(401);
+    expect((await POST(mk("wrong") as any)).status).toBe(401);
+    expect((await POST(mk("nk") as any)).status).toBe(200);
+    expect(fake.rows("notifications")).toHaveLength(1);
     expect(fake.rows("notifications")[0].source).toBe("other");
   });
 });
