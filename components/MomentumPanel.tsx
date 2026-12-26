@@ -29,6 +29,11 @@ function asArray(v: unknown, ...keys: string[]): Record<string, unknown>[] {
   return [];
 }
 
+export function formatSleepHours(hours: number): string {
+  const rounded = Math.round(hours * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}h`;
+}
+
 function numFrom(obj: Record<string, unknown> | null, ...paths: string[]): number | null {
   if (!obj) return null;
   for (const p of paths) {
@@ -201,23 +206,23 @@ export default function MomentumPanel({
     <div className="feed-scroll momentum-body">
       <div className="momentum-stats">
         <div className="momentum-stat">
-          <span className="momentum-stat-val">{sleepHours !== null ? `${sleepHours}h` : "—"}</span>
+          <span className="momentum-stat-val">{sleepHours !== null ? formatSleepHours(sleepHours) : "—"}</span>
           <span className="momentum-stat-lbl">sleep</span>
         </div>
         <div className="momentum-stat">
-          <span className="momentum-stat-val">{steps !== null ? steps.toLocaleString("en-GB") : "—"}</span>
+          <span className="momentum-stat-val">{steps !== null ? Math.round(steps).toLocaleString("en-GB") : "—"}</span>
           <span className="momentum-stat-lbl">steps</span>
         </div>
         <div className="momentum-stat">
-          <span className="momentum-stat-val">{calories !== null ? calories : "—"}</span>
+          <span className="momentum-stat-val">{calories !== null ? Math.round(calories) : "—"}</span>
           <span className="momentum-stat-lbl">kcal</span>
         </div>
         <div className="momentum-stat">
-          <span className="momentum-stat-val">{proteinG !== null ? `${proteinG}g` : "—"}</span>
+          <span className="momentum-stat-val">{proteinG !== null ? `${Math.round(proteinG)}g` : "—"}</span>
           <span className="momentum-stat-lbl">protein</span>
         </div>
         <div className="momentum-stat">
-          <span className="momentum-stat-val">{waterMl !== null ? `${waterMl}ml` : "—"}</span>
+          <span className="momentum-stat-val">{waterMl !== null ? `${Math.round(waterMl)}ml` : "—"}</span>
           <span className="momentum-stat-lbl">water</span>
         </div>
         <div className="momentum-stat">
