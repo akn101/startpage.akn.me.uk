@@ -156,6 +156,11 @@ describe("CalDAV SSRF protection & mutation helpers", () => {
     expect(resolveCaldavHref("//evil.example/a.ics")).toBeNull();
     expect(resolveCaldavHref("https://cloud.example.test@evil.example/a.ics")).toBeNull();
     expect(resolveCaldavHref("/remote.php/dav/../../etc/passwd")).toBeNull();
+    expect(resolveCaldavHref("/remote.php/dav/%2e%2e/etc/passwd")).toBeNull();
+    expect(resolveCaldavHref("/remote.php/dav/%2E%2E/etc/passwd")).toBeNull();
+    expect(resolveCaldavHref("/remote.php/dav/\\evil")).toBeNull();
+    expect(resolveCaldavHref("/remote.php/dav/%5cevil")).toBeNull();
+    expect(resolveCaldavHref("/remote.php/dav/%E0%A4%A")).toBeNull();
     expect(resolveCaldavHref("javascript:alert(1)")).toBeNull();
     expect(resolveCaldavHref("/ok\r\nX-Injected: true")).toBeNull();
   });
