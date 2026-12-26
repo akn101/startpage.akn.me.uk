@@ -32,6 +32,7 @@ const DisplayShell     = dynamic(() => import("@/components/display/DisplayShell
 const ExamCountdown      = dynamic(() => import("@/components/ExamCountdown"),        { ssr: false });
 const RemindersWidget    = dynamic(() => import("@/components/RemindersWidget"),      { ssr: false });
 const MomentumPeopleCard = dynamic(() => import("@/components/MomentumPeopleCard"),   { ssr: false });
+const UnifiedBriefStrip  = dynamic(() => import("@/components/UnifiedBriefStrip"),    { ssr: false });
 
 type DimLevel = 0 | 25 | 50 | 75 | 90;
 
@@ -271,6 +272,7 @@ export default function Page() {
           {/* Section 3: Balanced 12-column Bento Feed */}
           <section className="snap-section section-feed">
             <div className={`feed-section${authenticated ? " is-authed" : " is-public"}`}>
+              <UnifiedBriefStrip />
               {modules.examCountdown && (
                 <div className="bento-slot bento-full"><ExamCountdown /></div>
               )}

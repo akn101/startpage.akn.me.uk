@@ -20,9 +20,11 @@ export async function isAuthenticated(): Promise<boolean> {
   return !!(session && hasAccess(session));
 }
 
+export const NO_STORE = { "Cache-Control": "no-store" } as const;
+
 export async function requireAuth(): Promise<Response | null> {
   if (!(await isAuthenticated())) {
-    return Response.json({ error: "Unauthorized" }, { status: 401 });
+    return Response.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
   }
   return null;
 }
