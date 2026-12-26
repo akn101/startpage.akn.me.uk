@@ -145,6 +145,28 @@ export async function fetchLifeFriendsLocations(): Promise<LifeResult> {
   return lifeGet("/friends/locations");
 }
 
+export type BriefingKind = "auto" | "morning" | "midday" | "evening" | "weekly";
+
+export async function fetchLifeBriefing(kind: BriefingKind = "auto"): Promise<LifeResult> {
+  return lifeGet(`/life/briefings/latest?kind=${encodeURIComponent(kind)}&audience=dashboard`);
+}
+
+export async function fetchLifeMusic(): Promise<LifeResult> {
+  return lifeGet("/life/music");
+}
+
+export type MusicControlAction = "play_pause" | "next" | "prev" | "volume_set" | "airplay_select";
+
+export interface MusicControlInput {
+  action: MusicControlAction;
+  value?: number;
+  target_device?: string;
+}
+
+export async function controlLifeMusic(input: MusicControlInput): Promise<LifeResult> {
+  return lifePost("/life/music/control", input);
+}
+
 export type LifePostInput =
   | {
       kind: "pursuit";

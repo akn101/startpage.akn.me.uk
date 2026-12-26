@@ -682,6 +682,45 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                 Display mode
                 <span className="cmdk-shortcut">/display</span>
               </Command.Item>
+              {authenticated && (
+                <>
+                  <Command.Item
+                    value="open latest briefing"
+                    onSelect={() => {
+                      window.dispatchEvent(new CustomEvent("openLatestBriefing"));
+                      close();
+                    }}
+                  >
+                    <span className="cmdk-icon">≡</span>
+                    Open Latest Briefing
+                  </Command.Item>
+                  <Command.Item
+                    value="play pause mac music"
+                    onSelect={async () => {
+                      await fetch("/api/integrations/music", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ action: "play_pause" }),
+                      }).catch(() => {});
+                      window.dispatchEvent(new CustomEvent("refreshMusic"));
+                      close();
+                    }}
+                  >
+                    <span className="cmdk-icon">▷</span>
+                    Play / Pause Mac Music
+                  </Command.Item>
+                  <Command.Item
+                    value="switch airplay speaker"
+                    onSelect={() => {
+                      window.dispatchEvent(new CustomEvent("openAirplayPicker"));
+                      close();
+                    }}
+                  >
+                    <span className="cmdk-icon">◉</span>
+                    Switch AirPlay Speaker
+                  </Command.Item>
+                </>
+              )}
             </Command.Group>
           )}
         </Command.List>
