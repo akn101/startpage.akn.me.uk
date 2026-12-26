@@ -1661,8 +1661,22 @@ html, body, main {
 .project-search-input:focus { border-color: rgba(150,120,255,0.45); width: 140px; }
 .project-tracker .feed-header-btn { margin-left: 0.2rem; }
 @media (max-width: 699px) {
+  .project-tracker .feed-widget-header {
+    flex-wrap: wrap;
+    row-gap: 0.38rem;
+  }
+  .project-tracker .feed-header-btn {
+    order: 2;
+    margin-left: auto;
+  }
   .project-search-input { display: none; }
-  .project-filter-bar { margin-left: auto; }
+  .project-filter-bar {
+    order: 3;
+    flex: 1 0 100%;
+    margin-left: 0;
+    padding-bottom: 0.08rem;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 .project-list { display: flex; flex-direction: column; gap: 0.55rem; }
 .project-card {
