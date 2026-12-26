@@ -141,7 +141,8 @@ async function discoverCalendars(): Promise<string[]> {
     // Only include resources that have calendar resourcetype
     if (xml.includes("<cal:calendar") || xml.includes(":calendar/>") || xml.includes(":calendar />")) {
       if (href !== new URL(cfg().url).pathname && href.endsWith("/")) {
-        hrefs.push(href);
+        const resolved = resolveCaldavHref(href);
+        if (resolved) hrefs.push(resolved);
       }
     }
   }
@@ -153,7 +154,8 @@ async function discoverCalendars(): Promise<string[]> {
       const href = m[1].trim();
       const base = new URL(cfg().url).pathname;
       if (href !== base && href.startsWith(base) && href.endsWith("/")) {
-        hrefs.push(href);
+        const resolved = resolveCaldavHref(href);
+        if (resolved) hrefs.push(resolved);
       }
     }
   }
@@ -171,8 +173,8 @@ async function fetchCalendarEvents(calPath: string, days: number): Promise<{ ok:
   const fmt       = (d: Date) =>
     d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 
-  const origin = new URL(cfg().url).origin;
-  const url    = `${origin}${calPath}`;
+  const url = resolveCaldavHref(calPath);
+  if (!url) return { ok: false, blocks: [] };
 
   const body = `<?xml version="1.0" encoding="UTF-8"?>
 <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
@@ -660,7 +662,6 @@ async function discoverVtodoCalendars(baseUrl: string): Promise<string[]> {
 
   if (!res.ok) return [];
   const xml = await res.text();
-  const origin = new URL(baseUrl).origin;
   const results: string[] = [];
 
   const respRe = /<[^>]*:?response\b[^>]*>([\s\S]*?)<\/[^>]*:?response>/gi;
@@ -678,14 +679,18 @@ async function discoverVtodoCalendars(baseUrl: string): Promise<string[]> {
     if (!hrefMatch) continue;
     const href = decodeXmlEntities(hrefMatch[1]).trim();
     if (!href.endsWith("/")) continue;
-    const full = href.startsWith("http") ? href : `${origin}${href}`;
-    results.push(normalizeCollectionUrl(full));
+    const resolved = resolveCaldavHref(href);
+    if (!resolved) continue;
+    results.push(normalizeCollectionUrl(resolved));
   }
 
   return Array.from(new Set(results));
 }
 
 async function fetchCalendarTodos(calendarUrl: string): Promise<{ ok: boolean; reminders: CalReminder[] }> {
+  const targetUrl = resolveCaldavHref(calendarUrl);
+  if (!targetUrl) return { ok: false, reminders: [] };
+
   const body = `<?xml version="1.0" encoding="UTF-8"?>
 <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:prop>
@@ -699,7 +704,7 @@ async function fetchCalendarTodos(calendarUrl: string): Promise<{ ok: boolean; r
   </c:filter>
 </c:calendar-query>`;
 
-  const res = await fetch(calendarUrl, {
+  const res = await fetch(targetUrl, {
     method: "REPORT",
     headers: {
       Authorization: basicAuth(),

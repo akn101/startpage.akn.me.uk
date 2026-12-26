@@ -1,10 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   parseVcards,
   toSafeContactSummary,
   upcomingBirthdays,
   resolveCarddavUrl,
   resolveCarddavHref,
+  fetchContactsPayload,
 } from "@/lib/carddav";
 
 describe("CardDAV vCard parsing", () => {
@@ -85,6 +86,19 @@ describe("upcomingBirthdays", () => {
 });
 
 describe("Nextcloud CardDAV URL derivation", () => {
+  beforeEach(() => {
+    process.env.CARDDAV_URL = "https://dav.example.test/addressbooks/u/contacts/";
+    process.env.CALDAV_USERNAME = "u";
+    process.env.CALDAV_PASSWORD = "p";
+  });
+
+  afterEach(() => {
+    delete process.env.CARDDAV_URL;
+    delete process.env.CALDAV_USERNAME;
+    delete process.env.CALDAV_PASSWORD;
+    vi.unstubAllGlobals();
+  });
+
   it("derives Nextcloud contacts URL from CALDAV_URL origin + CALDAV_USERNAME", () => {
     expect(
       resolveCarddavUrl({
@@ -126,7 +140,42 @@ describe("Nextcloud CardDAV URL derivation", () => {
     const base = "https://cloud.akn.me.uk/remote.php/dav/addressbooks/users/akn/contacts/";
     expect(resolveCarddavHref("/remote.php/dav/addressbooks/users/akn/contacts/", base)).toBe(base);
     expect(resolveCarddavHref("https://evil.example/steal", base)).toBeNull();
+    expect(resolveCarddavHref("http://169.254.169.254/latest/meta-data/", base)).toBeNull();
     expect(resolveCarddavHref("//evil.example/steal", base)).toBeNull();
+    expect(resolveCarddavHref("https://u:p@cloud.akn.me.uk/addressbooks/", base)).toBeNull();
     expect(resolveCarddavHref("../secret/", base)).toBeNull();
+    expect(resolveCarddavHref("javascript:alert(1)", base)).toBeNull();
+    expect(resolveCarddavHref("/ok\r\nX-Injected: true", base)).toBeNull();
+  });
+
+  it("fetchContactsPayload ignores cross-origin PROPFIND hrefs", async () => {
+    const calledUrls: string[] = [];
+    const vcard = "BEGIN:VCARD\r\nUID:p1\r\nFN:Sam Example\r\nEND:VCARD";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        calledUrls.push(String(url));
+        if (init.method === "PROPFIND") {
+          return new Response(
+            `<d:multistatus>
+              <d:response><d:href>https://evil.example/steal/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><card:addressbook/></d:resourcetype></d:prop></d:propstat></d:response>
+              <d:response><d:href>/addressbooks/u/contacts/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><card:addressbook/></d:resourcetype></d:prop></d:propstat></d:response>
+            </d:multistatus>`,
+            { status: 200 }
+          );
+        }
+        return new Response(
+          `<d:multistatus><d:response><card:address-data>${vcard}</card:address-data></d:response></d:multistatus>`,
+          { status: 200 }
+        );
+      })
+    );
+
+    const res = await fetchContactsPayload();
+    expect(res.status).toBe("ok");
+    expect(res.contacts).toHaveLength(1);
+    expect(res.contacts[0].name).toBe("Sam Example");
+    expect(calledUrls.some((u) => u.includes("evil.example"))).toBe(false);
+    expect(calledUrls).toContain("https://dav.example.test/addressbooks/u/contacts/");
   });
 });

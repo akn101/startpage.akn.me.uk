@@ -77,6 +77,7 @@ export function resolveCarddavHref(href: string, baseUrl: string): string | null
   if (!trimmed || /[\r\n]/.test(trimmed) || trimmed.startsWith("//")) return null;
   try {
     const base = new URL(baseUrl);
+    if (base.protocol !== "https:" && base.protocol !== "http:") return null;
     const resolved = new URL(trimmed, base);
     if (resolved.protocol !== "https:" && resolved.protocol !== "http:") return null;
     if (resolved.username || resolved.password) return null;
@@ -345,7 +346,8 @@ async function discoverAddressbooks(url: string, auth: string): Promise<string[]
     if (!hm) continue;
     const href = decodeXmlEntities(hm[1]).trim();
     if (hasAddressbookType && href.endsWith("/")) {
-      hrefs.push(href);
+      const resolved = resolveCarddavHref(href, url);
+      if (resolved) hrefs.push(resolved);
     }
   }
 
@@ -356,7 +358,8 @@ async function discoverAddressbooks(url: string, auth: string): Promise<string[]
     while ((m = allHrefRe.exec(xml)) !== null) {
       const href = decodeXmlEntities(m[1]).trim();
       if (href !== basePath && href.startsWith(basePath) && href.endsWith("/")) {
-        hrefs.push(href);
+        const resolved = resolveCarddavHref(href, url);
+        if (resolved) hrefs.push(resolved);
       }
     }
   }
