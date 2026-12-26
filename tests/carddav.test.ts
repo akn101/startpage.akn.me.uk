@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { parseVcards, toSafeContactSummary, upcomingBirthdays } from "@/lib/carddav";
+import {
+  parseVcards,
+  toSafeContactSummary,
+  upcomingBirthdays,
+  resolveCarddavUrl,
+  resolveCarddavHref,
+} from "@/lib/carddav";
 
 describe("CardDAV vCard parsing", () => {
   it("unfolds folded lines, parses grouped fields, escapes, and omits year for 1604/--MM-DD", () => {
@@ -75,5 +81,52 @@ describe("upcomingBirthdays", () => {
     const list = upcomingBirthdays(contacts, 15, now);
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ nextDate: "2027-02-28", daysUntil: 8, turnsAge: 27 });
+  });
+});
+
+describe("Nextcloud CardDAV URL derivation", () => {
+  it("derives Nextcloud contacts URL from CALDAV_URL origin + CALDAV_USERNAME", () => {
+    expect(
+      resolveCarddavUrl({
+        caldavUrl: "https://cloud.akn.me.uk/remote.php/dav/calendars/akn/personal/",
+        caldavUsername: "akn",
+      })
+    ).toBe("https://cloud.akn.me.uk/remote.php/dav/addressbooks/users/akn/contacts/");
+  });
+
+  it("falls back to username 'akn' when CALDAV_USERNAME is empty", () => {
+    expect(
+      resolveCarddavUrl({
+        caldavUrl: "https://cloud.akn.me.uk/remote.php/dav/calendars/personal/",
+        caldavUsername: "",
+      })
+    ).toBe("https://cloud.akn.me.uk/remote.php/dav/addressbooks/users/akn/contacts/");
+  });
+
+  it("preserves explicit CARDDAV_URL override and rejects unsafe schemes/userinfo", () => {
+    expect(
+      resolveCarddavUrl({
+        carddavUrl: "https://dav.custom.test/addressbooks/me/friends/",
+        caldavUrl: "https://cloud.akn.me.uk/remote.php/dav/calendars/akn/",
+        caldavUsername: "akn",
+      })
+    ).toBe("https://dav.custom.test/addressbooks/me/friends/");
+
+    expect(
+      resolveCarddavUrl({
+        carddavUrl: "https://user:pass@cloud.akn.me.uk/remote.php/dav/addressbooks/users/akn/contacts/",
+      })
+    ).toBe("");
+
+    expect(resolveCarddavUrl({ caldavUrl: "file:///etc/passwd" })).toBe("");
+    expect(resolveCarddavUrl({})).toBe("");
+  });
+
+  it("enforces same-origin and blocks traversal in resolveCarddavHref", () => {
+    const base = "https://cloud.akn.me.uk/remote.php/dav/addressbooks/users/akn/contacts/";
+    expect(resolveCarddavHref("/remote.php/dav/addressbooks/users/akn/contacts/", base)).toBe(base);
+    expect(resolveCarddavHref("https://evil.example/steal", base)).toBeNull();
+    expect(resolveCarddavHref("//evil.example/steal", base)).toBeNull();
+    expect(resolveCarddavHref("../secret/", base)).toBeNull();
   });
 });

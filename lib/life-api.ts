@@ -72,6 +72,36 @@ export async function lifePost<T = unknown>(path: string, body: unknown): Promis
   }
 }
 
+export async function lifePatch<T = unknown>(path: string, body: unknown): Promise<LifeResult<T>> {
+  const { baseUrl, token } = lifeCfg();
+  if (!token) return { configured: false, ok: false, error: "LIFE_API_TOKEN not configured" };
+
+  try {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+      cache: "no-store",
+      signal: AbortSignal.timeout(LIFE_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return { configured: true, ok: false, status: res.status, error: `Upstream returned ${res.status}` };
+    }
+    const data = (await res.json().catch(() => ({ ok: true }))) as T;
+    return { configured: true, ok: true, status: res.status, data };
+  } catch {
+    return { configured: true, ok: false, error: "Life API request failed" };
+  }
+}
+
+export async function fetchLifeProjects(): Promise<LifeResult> {
+  return lifeGet("/life/projects");
+}
+
 function unwrapSettled<T>(r: PromiseSettledResult<LifeResult<T>>): T | null {
   if (r.status !== "fulfilled") return null;
   if (!r.value.ok) return null;

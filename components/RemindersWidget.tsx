@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { useTimeTracker } from "@/context/TimeTrackerContext";
 
 interface Reminder {
   uid: string;
@@ -16,6 +17,20 @@ interface Reminder {
 }
 
 type Status = "ok" | "unconfigured" | "error";
+type PriorityChoice = "high" | "med" | "low";
+
+const PRIORITY_VALUE: Record<PriorityChoice, number> = {
+  high: 1,
+  med: 5,
+  low: 9,
+};
+
+function priorityBadge(p: number): { label: string; cls: string } | null {
+  if (p >= 1 && p <= 3) return { label: "High", cls: "prio-high" };
+  if (p >= 4 && p <= 6) return { label: "Med", cls: "prio-med" };
+  if (p >= 7 && p <= 9) return { label: "Low", cls: "prio-low" };
+  return null;
+}
 
 const REFRESH_MS = 5 * 60 * 1000;
 
@@ -38,11 +53,14 @@ function isOverdue(due: string | null): boolean {
 
 export default function RemindersWidget() {
   const { authenticated } = useAuth();
+  const { start } = useTimeTracker();
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [status, setStatus] = useState<Status>("ok");
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
   const [newSummary, setNewSummary] = useState("");
+  const [newDue, setNewDue] = useState("");
+  const [newPriority, setNewPriority] = useState<PriorityChoice>("med");
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -127,7 +145,11 @@ export default function RemindersWidget() {
       const res = await fetch("/api/integrations/reminders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ summary }),
+        body: JSON.stringify({
+          summary,
+          ...(newDue ? { due: newDue } : {}),
+          priority: PRIORITY_VALUE[newPriority],
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: "Could not add reminder" }));
@@ -137,21 +159,23 @@ export default function RemindersWidget() {
       const { reminder } = (await res.json()) as { reminder?: Reminder };
       if (reminder) setReminders((prev) => [reminder, ...prev]);
       setNewSummary("");
+      setNewDue("");
+      setNewPriority("med");
       setAdding(false);
     } catch {
       setErrorMsg("Network error");
     } finally {
       setSaving(false);
     }
-  }, [newSummary]);
+  }, [newSummary, newDue, newPriority]);
 
   if (!authenticated) return null;
-  if (!loading && status === "unconfigured") return null;
 
   return (
     <div className="feed-widget glass-sm reminders-widget">
       <div className="feed-widget-header">
         <span>Reminders</span>
+        {reminders.length > 0 && <span className="header-count-pill">{reminders.length}</span>}
         <button
           type="button"
           className="feed-header-btn"
@@ -164,7 +188,7 @@ export default function RemindersWidget() {
       </div>
 
       {adding && (
-        <div className="todo-add-row">
+        <div className="reminder-composer">
           <input
             ref={inputRef}
             className="todo-add-input"
@@ -180,39 +204,86 @@ export default function RemindersWidget() {
               }
             }}
           />
+          <div className="reminder-composer-meta">
+            <input
+              type="date"
+              className="reminder-date-input"
+              aria-label="Due date"
+              disabled={saving}
+              value={newDue}
+              onChange={(e) => setNewDue(e.target.value)}
+            />
+            <div className="reminder-prio-group" role="group" aria-label="Priority">
+              {(["high", "med", "low"] as PriorityChoice[]).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`reminder-prio-pill prio-${p}${newPriority === p ? " active" : ""}`}
+                  onClick={() => setNewPriority(p)}
+                >
+                  {p === "high" ? "High" : p === "med" ? "Med" : "Low"}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="task-add-btn"
+              disabled={saving || !newSummary.trim()}
+              onClick={addReminder}
+            >
+              {saving ? "…" : "Add"}
+            </button>
+          </div>
         </div>
       )}
 
-      {errorMsg && <div className="feed-error">{errorMsg}</div>}
-      {loading && <div className="feed-empty">Loading…</div>}
-      {!loading && status === "error" && !errorMsg && <div className="feed-error">Couldn&apos;t load reminders</div>}
-      {!loading && status === "ok" && reminders.length === 0 && !adding && (
-        <div className="feed-empty">No open reminders</div>
-      )}
+      <div className="feed-scroll reminders-list">
+        {errorMsg && <div className="feed-error">{errorMsg}</div>}
+        {loading && <div className="feed-empty">Loading…</div>}
+        {!loading && status === "unconfigured" && (
+          <div className="feed-empty">Set CALDAV_URL, CALDAV_USERNAME and CALDAV_PASSWORD in Vercel</div>
+        )}
+        {!loading && status === "error" && !errorMsg && <div className="feed-error">Couldn&apos;t load reminders</div>}
+        {!loading && status === "ok" && reminders.length === 0 && !adding && (
+          <div className="feed-empty">No open reminders</div>
+        )}
 
-      <div className="reminders-list">
-        {reminders.map((r) => (
-          <div
-            key={r.href || r.uid}
-            className={`todo-item reminder-item${r.completed ? " done" : ""}`}
-            onClick={() => toggle(r)}
-            role="checkbox"
-            aria-checked={r.completed}
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                toggle(r);
-              }
-            }}
-          >
-            <div className="todo-check">{r.completed ? "✓" : ""}</div>
-            <span className="reminder-summary">{r.summary}</span>
-            {r.due && (
-              <span className={`task-deadline${isOverdue(r.due) ? " overdue" : ""}`}>{formatDue(r.due)}</span>
-            )}
-          </div>
-        ))}
+        {reminders.map((r) => {
+          const badge = priorityBadge(r.priority);
+          const overdue = isOverdue(r.due);
+          return (
+            <div
+              key={r.href || r.uid}
+              className={`todo-item reminder-item${r.completed ? " done" : ""}${overdue ? " is-overdue" : ""}`}
+            >
+              <button
+                type="button"
+                className="todo-check reminder-check-btn"
+                aria-label={r.completed ? `Mark "${r.summary}" incomplete` : `Complete "${r.summary}"`}
+                aria-pressed={r.completed}
+                onClick={() => toggle(r)}
+              >
+                {r.completed ? "✓" : ""}
+              </button>
+              <span className="reminder-summary" onClick={() => toggle(r)}>{r.summary}</span>
+              {badge && badge.label !== "Med" && (
+                <span className={`reminder-badge ${badge.cls}`}>{badge.label}</span>
+              )}
+              {r.due && (
+                <span className={`task-deadline${overdue ? " overdue" : ""}`}>{formatDue(r.due)}</span>
+              )}
+              <button
+                type="button"
+                className="reminder-focus-btn"
+                title={`Start focus timer for "${r.summary}"`}
+                aria-label={`Focus on ${r.summary}`}
+                onClick={(e) => { e.stopPropagation(); start(r.summary); }}
+              >
+                ▶
+              </button>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

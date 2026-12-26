@@ -41,7 +41,7 @@ function fmtShortDate(isoDate: string): string {
 
 const REFRESH_MS = 30 * 60 * 1000;
 
-export default function PeoplePanel() {
+export default function PeoplePanel({ embedded = false }: { embedded?: boolean }) {
   const { authenticated } = useAuth();
   const [data, setData] = useState<PeoplePayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,29 +73,25 @@ export default function PeoplePanel() {
     };
   }, [authenticated, load]);
 
-  if (!authenticated || loading || !data) return null;
+  if (!authenticated) return null;
 
-  const catchups = asArray(data.catchups, "people", "catchups", "items", "entries").slice(0, 5);
-  const friends = asArray(data.friends, "friends", "locations", "items", "entries").slice(0, 5);
-  const birthdays = data.birthdays ?? [];
-
-  if (
-    data.carddavStatus === "unconfigured" &&
-    !data.lifeConfigured &&
-    birthdays.length === 0 &&
-    catchups.length === 0 &&
-    friends.length === 0
-  ) {
-    return null;
-  }
-
+  const catchups = asArray(data?.catchups, "people", "catchups", "items", "entries").slice(0, 6);
+  const friends = asArray(data?.friends, "friends", "locations", "items", "entries").slice(0, 6);
+  const birthdays = data?.birthdays ?? [];
   const hasAny = birthdays.length > 0 || catchups.length > 0 || friends.length > 0;
 
-  return (
-    <div className="feed-widget glass-sm people-widget">
-      <div className="feed-widget-header">People</div>
-
-      {!hasAny && <div className="feed-empty">No upcoming birthdays or catch-ups</div>}
+  const body = (
+    <div className="feed-scroll people-body">
+      {loading && <div className="feed-empty">Loading…</div>}
+      {!loading && data?.carddavStatus === "error" && !hasAny && (
+        <div className="feed-error">Could not reach CardDAV addressbook</div>
+      )}
+      {!loading && data?.carddavStatus === "unconfigured" && !data?.lifeConfigured && !hasAny && (
+        <div className="feed-empty">Configure CardDAV or Life API to see birthdays &amp; catch-ups</div>
+      )}
+      {!loading && data && data.carddavStatus !== "error" && !hasAny && (data.carddavStatus === "ok" || data.lifeConfigured) && (
+        <div className="feed-empty">No upcoming birthdays or catch-ups</div>
+      )}
 
       {birthdays.length > 0 && (
         <div className="people-group">
@@ -145,6 +141,19 @@ export default function PeoplePanel() {
           })}
         </div>
       )}
+
+      {!loading && data?.carddavStatus === "error" && hasAny && (
+        <div className="people-subtle-warn">CardDAV unavailable — showing Life contacts</div>
+      )}
+    </div>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <div className="feed-widget glass-sm people-widget">
+      <div className="feed-widget-header">People</div>
+      {body}
     </div>
   );
 }

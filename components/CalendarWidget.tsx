@@ -94,37 +94,39 @@ export default function CalendarWidget() {
   }
 
   return (
-    <div className="feed-widget glass-sm">
-      <div className="feed-widget-header">📅 Calendar</div>
+    <div className="feed-widget glass-sm cal-widget">
+      <div className="feed-widget-header">Calendar</div>
 
-      {loading && <div className="feed-empty">Loading…</div>}
-      {error && <div className="feed-error">Couldn&apos;t load calendar</div>}
+      <div className="feed-scroll cal-list">
+        {loading && <div className="feed-empty">Loading…</div>}
+        {error && <div className="feed-error">Couldn&apos;t load calendar</div>}
 
-      {!loading && !error && events.length === 0 && (
-        <div className="feed-empty">
-          {status === "unconfigured"
-            ? "Set CALDAV_URL, CALDAV_USERNAME and CALDAV_PASSWORD in Vercel"
-            : "Nothing in the next 7 days"}
-        </div>
-      )}
+        {!loading && !error && events.length === 0 && (
+          <div className="feed-empty">
+            {status === "unconfigured"
+              ? "Set CALDAV_URL, CALDAV_USERNAME and CALDAV_PASSWORD in Vercel"
+              : "Nothing in the next 7 days"}
+          </div>
+        )}
 
-      {grouped.map((g) => (
-        <div key={g.day} className="cal-group">
-          <div className="cal-day-label">{g.day}</div>
-          {g.items.map((ev) => (
-            <div key={ev.uid} className="cal-event">
-              <div className="cal-event-time">{formatEventTime(ev.start, ev.allDay)}</div>
-              <div className="cal-event-title-row">
-                <span className="cal-event-title">{ev.summary}</span>
-                {ev.joinUrl && (
-                  <a href={ev.joinUrl} target="_blank" rel="noopener noreferrer" className="cal-join-btn">Join</a>
-                )}
+        {grouped.map((g) => (
+          <div key={g.day} className="cal-group">
+            <div className="cal-day-label">{g.day}</div>
+            {g.items.map((ev) => (
+              <div key={ev.uid} className="cal-event">
+                <div className="cal-event-time">{formatEventTime(ev.start, ev.allDay)}</div>
+                <div className="cal-event-title-row">
+                  <span className="cal-event-title">{ev.summary}</span>
+                  {ev.joinUrl && (
+                    <a href={ev.joinUrl} target="_blank" rel="noopener noreferrer" className="cal-join-btn">Join</a>
+                  )}
+                </div>
+                {ev.location && <div className="cal-event-location">{ev.location}</div>}
               </div>
-              {ev.location && <div className="cal-event-location">{ev.location}</div>}
-            </div>
-          ))}
-        </div>
-      ))}
+            ))}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
