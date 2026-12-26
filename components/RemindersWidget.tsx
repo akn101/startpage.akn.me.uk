@@ -3,98 +3,126 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useTimeTracker } from "@/context/TimeTrackerContext";
-
-interface Reminder {
-  uid: string;
-  href: string;
-  etag: string | null;
-  calendarUrl: string;
-  summary: string;
-  due: string | null;
-  priority: number;
-  completed: boolean;
-  notes: string | null;
-}
-
-type Status = "ok" | "unconfigured" | "error";
-type PriorityChoice = "high" | "med" | "low";
-
-const PRIORITY_VALUE: Record<PriorityChoice, number> = {
-  high: 1,
-  med: 5,
-  low: 9,
-};
-
-function priorityBadge(p: number): { label: string; cls: string } | null {
-  if (p >= 1 && p <= 3) return { label: "High", cls: "prio-high" };
-  if (p >= 4 && p <= 6) return { label: "Med", cls: "prio-med" };
-  if (p >= 7 && p <= 9) return { label: "Low", cls: "prio-low" };
-  return null;
-}
+import {
+  PRIORITY_VALUE,
+  formatReminderDue,
+  isReminderOverdue,
+  normalizeReminderError,
+  priorityBadge,
+  reminderKey,
+  sortReminders,
+  upsertReminder,
+  type PriorityChoice,
+  type Reminder,
+  type RemindersStatus,
+} from "@/lib/reminders-widget";
 
 const REFRESH_MS = 5 * 60 * 1000;
-
-function formatDue(due: string | null): string {
-  if (!due) return "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(due)) {
-    const d = new Date(`${due}T00:00:00Z`);
-    return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-  }
-  const d = new Date(due);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-}
-
-function isOverdue(due: string | null): boolean {
-  if (!due) return false;
-  const target = /^\d{4}-\d{2}-\d{2}$/.test(due) ? new Date(`${due}T23:59:59Z`) : new Date(due);
-  return target.getTime() < Date.now();
-}
 
 export default function RemindersWidget() {
   const { authenticated } = useAuth();
   const { start } = useTimeTracker();
   const [reminders, setReminders] = useState<Reminder[]>([]);
-  const [status, setStatus] = useState<Status>("ok");
+  const [status, setStatus] = useState<RemindersStatus>("ok");
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
   const [newSummary, setNewSummary] = useState("");
   const [newDue, setNewDue] = useState("");
   const [newPriority, setNewPriority] = useState<PriorityChoice>("med");
   const [saving, setSaving] = useState(false);
+  const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
+  const savingRef = useRef(false);
+  const pendingRef = useRef<Set<string>>(new Set());
 
-  const load = useCallback(() => {
+  const load = useCallback(async () => {
     if (!authenticated) return;
-    fetch("/api/integrations/reminders", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d: { reminders?: Reminder[]; status?: Status }) => {
-        setReminders(d.reminders ?? []);
-        setStatus(d.status ?? "ok");
-        setLoading(false);
-      })
-      .catch(() => {
-        setStatus("error");
-        setLoading(false);
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++loadSeqRef.current;
+
+    try {
+      const res = await fetch("/api/integrations/reminders", {
+        cache: "no-store",
+        signal: controller.signal,
       });
+
+      if (seq !== loadSeqRef.current) return;
+
+      if (!res.ok) {
+        const errPayload = await res.json().catch(() => null);
+        if (seq !== loadSeqRef.current) return;
+        setStatus("error");
+        setErrorMsg(normalizeReminderError(res.status, errPayload, "Couldn't load reminders"));
+        setLoading(false);
+        return;
+      }
+
+      const d = (await res.json()) as {
+        reminders?: unknown;
+        status?: RemindersStatus;
+      };
+      if (seq !== loadSeqRef.current) return;
+
+      const nextStatus: RemindersStatus = d?.status ?? "ok";
+      if (nextStatus === "error") {
+        setStatus("error");
+        setErrorMsg("Couldn't load reminders");
+        setLoading(false);
+        return;
+      }
+
+      if (nextStatus === "unconfigured") {
+        setReminders([]);
+        setStatus("unconfigured");
+        setErrorMsg(null);
+        setLoading(false);
+        return;
+      }
+
+      const items = Array.isArray(d?.reminders) ? (d.reminders as Reminder[]) : [];
+      setReminders(sortReminders(items));
+      setStatus("ok");
+      setErrorMsg(null);
+      setLoading(false);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (seq !== loadSeqRef.current) return;
+      setStatus("error");
+      setErrorMsg("Couldn't load reminders");
+      setLoading(false);
+    }
   }, [authenticated]);
 
   useEffect(() => {
     if (!authenticated) {
+      loadSeqRef.current++;
+      abortRef.current?.abort();
+      pendingRef.current = new Set();
+      setPendingKeys(new Set());
       setReminders([]);
+      setStatus("ok");
+      setErrorMsg(null);
       setLoading(false);
       return;
     }
     setLoading(true);
-    load();
-    const id = setInterval(load, REFRESH_MS);
-    window.addEventListener("refreshData", load);
-    window.addEventListener("refreshReminders", load);
+    void load();
+    const id = setInterval(() => { void load(); }, REFRESH_MS);
+    const onRefresh = () => { void load(); };
+    window.addEventListener("refreshData", onRefresh);
+    window.addEventListener("refreshReminders", onRefresh);
     return () => {
+      loadSeqRef.current++;
+      abortRef.current?.abort();
       clearInterval(id);
-      window.removeEventListener("refreshData", load);
-      window.removeEventListener("refreshReminders", load);
+      window.removeEventListener("refreshData", onRefresh);
+      window.removeEventListener("refreshReminders", onRefresh);
     };
   }, [authenticated, load]);
 
@@ -102,10 +130,24 @@ export default function RemindersWidget() {
     if (adding) inputRef.current?.focus();
   }, [adding]);
 
+  const setKeyPending = useCallback((key: string, pending: boolean) => {
+    const next = new Set(pendingRef.current);
+    if (pending) next.add(key);
+    else next.delete(key);
+    pendingRef.current = next;
+    setPendingKeys(next);
+  }, []);
+
   const toggle = useCallback(async (item: Reminder) => {
+    const key = reminderKey(item);
+    if (!item.href || pendingRef.current.has(key)) return;
+
     const nextCompleted = !item.completed;
+    setKeyPending(key, true);
     setErrorMsg(null);
-    setReminders((prev) => prev.map((r) => (r.href === item.href ? { ...r, completed: nextCompleted } : r)));
+    setReminders((prev) =>
+      prev.map((r) => (reminderKey(r) === key ? { ...r, completed: nextCompleted } : r))
+    );
 
     try {
       const res = await fetch("/api/integrations/reminders", {
@@ -114,31 +156,39 @@ export default function RemindersWidget() {
         body: JSON.stringify({ href: item.href, etag: item.etag, completed: nextCompleted }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "Update failed" }));
-        setErrorMsg(err.error ?? "Update failed");
-        setReminders((prev) => prev.map((r) => (r.href === item.href ? item : r)));
+        const errPayload = await res.json().catch(() => null);
+        setErrorMsg(normalizeReminderError(res.status, errPayload, "Update failed"));
+        setReminders((prev) => prev.map((r) => (reminderKey(r) === key ? item : r)));
+        if (res.status === 409) void load();
         return;
       }
-      const { reminder } = (await res.json()) as { reminder?: Reminder };
-      if (reminder) {
+      const data = (await res.json().catch(() => ({}))) as { reminder?: Reminder };
+      if (data.reminder) {
+        const updated = data.reminder;
         setReminders((prev) =>
-          reminder.completed
-            ? prev.filter((r) => r.href !== item.href)
-            : prev.map((r) => (r.href === item.href ? reminder : r))
+          updated.completed
+            ? prev.filter((r) => reminderKey(r) !== key)
+            : upsertReminder(prev, updated)
         );
+      } else {
+        void load();
       }
     } catch {
       setErrorMsg("Network error");
-      setReminders((prev) => prev.map((r) => (r.href === item.href ? item : r)));
+      setReminders((prev) => prev.map((r) => (reminderKey(r) === key ? item : r)));
+    } finally {
+      setKeyPending(key, false);
     }
-  }, []);
+  }, [load, setKeyPending]);
 
   const addReminder = useCallback(async () => {
+    if (savingRef.current) return;
     const summary = newSummary.trim();
     if (!summary) {
       setAdding(false);
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setErrorMsg(null);
     try {
@@ -152,12 +202,17 @@ export default function RemindersWidget() {
         }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "Could not add reminder" }));
-        setErrorMsg(err.error ?? "Could not add reminder");
+        const errPayload = await res.json().catch(() => null);
+        setErrorMsg(normalizeReminderError(res.status, errPayload, "Could not add reminder"));
         return;
       }
-      const { reminder } = (await res.json()) as { reminder?: Reminder };
-      if (reminder) setReminders((prev) => [reminder, ...prev]);
+      const data = (await res.json().catch(() => ({}))) as { reminder?: Reminder };
+      if (data.reminder) {
+        setReminders((prev) => upsertReminder(prev, data.reminder as Reminder));
+      } else {
+        void load();
+      }
+      setStatus("ok");
       setNewSummary("");
       setNewDue("");
       setNewPriority("med");
@@ -165,9 +220,10 @@ export default function RemindersWidget() {
     } catch {
       setErrorMsg("Network error");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
-  }, [newSummary, newDue, newPriority]);
+  }, [load, newSummary, newDue, newPriority]);
 
   if (!authenticated) return null;
 
@@ -197,11 +253,8 @@ export default function RemindersWidget() {
             value={newSummary}
             onChange={(e) => setNewSummary(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") addReminder();
-              if (e.key === "Escape") {
-                setAdding(false);
-                setNewSummary("");
-              }
+              if (e.key === "Enter") void addReminder();
+              if (e.key === "Escape") setAdding(false);
             }}
           />
           <div className="reminder-composer-meta">
@@ -218,6 +271,8 @@ export default function RemindersWidget() {
                 <button
                   key={p}
                   type="button"
+                  disabled={saving}
+                  aria-pressed={newPriority === p}
                   className={`reminder-prio-pill prio-${p}${newPriority === p ? " active" : ""}`}
                   onClick={() => setNewPriority(p)}
                 >
@@ -229,7 +284,7 @@ export default function RemindersWidget() {
               type="button"
               className="task-add-btn"
               disabled={saving || !newSummary.trim()}
-              onClick={addReminder}
+              onClick={() => void addReminder()}
             >
               {saving ? "…" : "Add"}
             </button>
@@ -249,28 +304,44 @@ export default function RemindersWidget() {
         )}
 
         {reminders.map((r) => {
+          const key = reminderKey(r);
+          const pending = pendingKeys.has(key);
           const badge = priorityBadge(r.priority);
-          const overdue = isOverdue(r.due);
+          const overdue = isReminderOverdue(r.due);
+          const dueLabel = formatReminderDue(r.due);
+          const tooltip = r.notes ? `${r.summary}\n\n${r.notes}` : r.summary;
           return (
             <div
-              key={r.href || r.uid}
-              className={`todo-item reminder-item${r.completed ? " done" : ""}${overdue ? " is-overdue" : ""}`}
+              key={key}
+              className={`todo-item reminder-item${r.completed ? " done" : ""}${overdue ? " is-overdue" : ""}${pending ? " is-pending" : ""}`}
             >
               <button
                 type="button"
                 className="todo-check reminder-check-btn"
+                disabled={pending || !r.href}
                 aria-label={r.completed ? `Mark "${r.summary}" incomplete` : `Complete "${r.summary}"`}
                 aria-pressed={r.completed}
-                onClick={() => toggle(r)}
+                onClick={() => void toggle(r)}
               >
                 {r.completed ? "✓" : ""}
               </button>
-              <span className="reminder-summary" onClick={() => toggle(r)}>{r.summary}</span>
+              <span
+                className="reminder-summary"
+                title={tooltip}
+                onClick={() => {
+                  if (!pending && r.href) void toggle(r);
+                }}
+              >
+                {r.summary}
+              </span>
+              {r.notes && (
+                <span className="reminder-note-dot" title={r.notes} aria-label="Has notes" />
+              )}
               {badge && badge.label !== "Med" && (
                 <span className={`reminder-badge ${badge.cls}`}>{badge.label}</span>
               )}
-              {r.due && (
-                <span className={`task-deadline${overdue ? " overdue" : ""}`}>{formatDue(r.due)}</span>
+              {dueLabel && (
+                <span className={`task-deadline${overdue ? " overdue" : ""}`}>{dueLabel}</span>
               )}
               <button
                 type="button"

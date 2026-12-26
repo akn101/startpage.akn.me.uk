@@ -1,4 +1,5 @@
-import { requireAuth } from "@/lib/auth";
+import { NextResponse } from "next/server";
+import { NO_STORE, requireAuth } from "@/lib/auth";
 import { fetchReminders, createReminder, toggleReminder } from "@/lib/caldav";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +15,7 @@ export async function GET(req: Request) {
   const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 1), 250) : 100;
 
   const { status, body } = await fetchReminders({ includeCompleted, limit });
-  return Response.json(body, { status });
+  return NextResponse.json(body, { status, headers: NO_STORE });
 }
 
 export async function POST(req: Request) {
@@ -25,11 +26,11 @@ export async function POST(req: Request) {
   try {
     body = (await req.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
   }
 
   if (typeof body?.summary !== "string" || !body.summary.trim()) {
-    return Response.json({ error: "summary is required" }, { status: 400 });
+    return NextResponse.json({ error: "summary is required" }, { status: 400, headers: NO_STORE });
   }
 
   const priority =
@@ -39,7 +40,7 @@ export async function POST(req: Request) {
         ? body.priority
         : NaN;
   if (Number.isNaN(priority)) {
-    return Response.json({ error: "priority must be a number" }, { status: 400 });
+    return NextResponse.json({ error: "priority must be a number" }, { status: 400, headers: NO_STORE });
   }
 
   const result = await createReminder({
@@ -51,9 +52,9 @@ export async function POST(req: Request) {
   });
 
   if (!result.ok) {
-    return Response.json({ error: result.error }, { status: result.status });
+    return NextResponse.json({ error: result.error }, { status: result.status, headers: NO_STORE });
   }
-  return Response.json({ reminder: result.reminder }, { status: result.status });
+  return NextResponse.json({ reminder: result.reminder }, { status: result.status, headers: NO_STORE });
 }
 
 export async function PATCH(req: Request) {
@@ -64,11 +65,14 @@ export async function PATCH(req: Request) {
   try {
     body = (await req.json()) as Record<string, unknown>;
   } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
   }
 
   if (typeof body?.href !== "string" || !body.href.trim() || typeof body?.completed !== "boolean") {
-    return Response.json({ error: "href (string) and completed (boolean) are required" }, { status: 400 });
+    return NextResponse.json(
+      { error: "href (string) and completed (boolean) are required" },
+      { status: 400, headers: NO_STORE }
+    );
   }
 
   const result = await toggleReminder({
@@ -78,7 +82,7 @@ export async function PATCH(req: Request) {
   });
 
   if (!result.ok) {
-    return Response.json({ error: result.error }, { status: result.status });
+    return NextResponse.json({ error: result.error }, { status: result.status, headers: NO_STORE });
   }
-  return Response.json({ reminder: result.reminder }, { status: result.status });
+  return NextResponse.json({ reminder: result.reminder }, { status: result.status, headers: NO_STORE });
 }
