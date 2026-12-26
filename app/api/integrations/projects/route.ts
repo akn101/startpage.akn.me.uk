@@ -134,6 +134,9 @@ export async function GET() {
     lifeOn ? fetchLifeProjects() : Promise.resolve<LifeResult>({ configured: false, ok: false }),
   ]);
 
+  const notionOn = notionConfigured();
+  const notionStatus: "ok" | "unconfigured" | "error" =
+    notionRes.status === "rejected" ? "error" : notionOn ? "ok" : "unconfigured";
   const notionData =
     notionRes.status === "fulfilled" ? notionRes.value : { projects: [], tasks: [] };
 
@@ -185,12 +188,16 @@ export async function GET() {
     tasks.push(t);
   }
 
-  return Response.json({
-    projects: Array.from(projectMap.values()),
-    tasks,
-    lifeConfigured: lifeOn,
-    lifeStatus,
-  });
+  return Response.json(
+    {
+      projects: Array.from(projectMap.values()),
+      tasks,
+      lifeConfigured: lifeOn,
+      lifeStatus,
+      notionStatus,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 export async function POST(req: Request) {

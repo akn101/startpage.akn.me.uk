@@ -1612,7 +1612,11 @@ html, body, main {
   align-items: center;
   gap: 0.2rem;
   margin-left: 0.4rem;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.project-filter-bar::-webkit-scrollbar { display: none; }
 .project-filter-pill {
   background: rgba(255,255,255,0.04);
   border: 1px solid rgba(255,255,255,0.08);
@@ -1749,7 +1753,39 @@ html, body, main {
 .task-title.muted { color: rgba(255,255,255,0.56); }
 .task-deadline { font-size: 0.6rem; color: rgba(255,255,255,0.42); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .task-deadline.overdue { color: #f87171; }
+.project-status-warn {
+  font-size: 0.58rem;
+  color: rgba(251,191,36,0.72);
+}
+.project-card-unmatched {
+  background: rgba(255,255,255,0.02);
+}
+.task-project-tag {
+  font-size: 0.52rem;
+  color: rgba(255,255,255,0.44);
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 999px;
+  padding: 0.04rem 0.34rem;
+  flex-shrink: 0;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .task-more { font-size: 0.6rem; color: rgba(255,255,255,0.35); padding-left: 0.8rem; }
+.task-more-btn {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  font-family: inherit;
+  font-size: 0.6rem;
+  color: rgba(255,255,255,0.42);
+  padding: 0.08rem 0 0.08rem 0.8rem;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.task-more-btn:hover { color: rgba(206,190,255,0.9); }
 .task-add-row { display: flex; gap: 0.4rem; margin-top: 0.25rem; }
 .task-add-input {
   flex: 1; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
