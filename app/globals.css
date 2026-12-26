@@ -2791,16 +2791,26 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 .reminder-prio-pill.active.prio-high { background: rgba(248,113,113,0.18); border-color: rgba(248,113,113,0.45); color: #fca5a5; }
 .reminder-prio-pill.active.prio-med { background: rgba(150,120,255,0.18); border-color: rgba(150,120,255,0.45); color: #ddd6fe; }
 .reminder-prio-pill.active.prio-low { background: rgba(96,165,250,0.16); border-color: rgba(96,165,250,0.4); color: #bfdbfe; }
+.reminder-prio-pill:disabled { opacity: 0.45; cursor: not-allowed; }
 .reminder-item {
   align-items: center;
   padding: 0.3rem 0.35rem;
   border-radius: 7px;
   border-bottom: 1px solid rgba(255,255,255,0.04);
-  transition: background 0.15s;
+  transition: background 0.15s, opacity 0.15s;
 }
 .reminder-item:last-child { border-bottom: none; }
 .reminder-item:hover { background: rgba(255,255,255,0.035); }
 .reminder-item.is-overdue { background: rgba(248,113,113,0.04); }
+.reminder-item.is-pending { opacity: 0.58; }
+.reminder-check-btn:disabled { cursor: wait; opacity: 0.55; }
+.reminder-note-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(167,139,250,0.58);
+  flex-shrink: 0;
+}
 .reminder-check-btn {
   background: transparent;
   padding: 0;
