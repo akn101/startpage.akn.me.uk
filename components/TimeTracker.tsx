@@ -6,6 +6,8 @@ import { useTimeTracker, fmtDuration } from "@/context/TimeTrackerContext";
 export default function TimeTracker() {
   const { timers, sessions, start, stop, stopAll } = useTimeTracker();
   const [inputLabel, setInputLabel] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const visibleSessions = showAll ? sessions : sessions.slice(0, 5);
 
   return (
     <div className="tracker-widget glass-sm">
@@ -53,15 +55,26 @@ export default function TimeTracker() {
         </button>
       </div>
 
-      {/* Recent sessions */}
+      {/* Recent sessions (capped at 5 by default so the widget never blows up) */}
       {sessions.length > 0 && (
-        <div className="tracker-sessions">
-          {sessions.map((s) => (
-            <div key={s.id} className="tracker-session">
-              <span className="tracker-session-label">{s.label}</span>
-              <span className="tracker-session-dur">{fmtDuration(s.duration_s)}</span>
-            </div>
-          ))}
+        <div className="tracker-sessions-wrap">
+          <div className="tracker-sessions">
+            {visibleSessions.map((s) => (
+              <div key={s.id} className="tracker-session">
+                <span className="tracker-session-label" title={s.label}>{s.label}</span>
+                <span className="tracker-session-dur">{fmtDuration(s.duration_s)}</span>
+              </div>
+            ))}
+          </div>
+          {sessions.length > 5 && (
+            <button
+              type="button"
+              className="tracker-toggle-more"
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? "Show less" : `Show all (${sessions.length})`}
+            </button>
+          )}
         </div>
       )}
     </div>

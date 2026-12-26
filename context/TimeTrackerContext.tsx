@@ -54,7 +54,7 @@ export function TimeTrackerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     fetch("/api/data/sessions")
       .then((r) => r.json())
-      .then(({ sessions: data }) => { if (data) setSessions(data); });
+      .then(({ sessions: data }) => { if (Array.isArray(data)) setSessions(data.slice(0, 30)); });
   }, []);
 
   useEffect(() => {
@@ -86,7 +86,7 @@ export function TimeTrackerProvider({ children }: { children: ReactNode }) {
       }),
     })
       .then((r) => r.json())
-      .then(({ session }) => { if (session) setSessions((s) => [session, ...s].slice(0, 5)); });
+      .then(({ session }) => { if (session) setSessions((s) => [session, ...s].slice(0, 30)); });
   }, []);
 
   const start = useCallback((label: string) => {

@@ -24,18 +24,18 @@ html, body, main {
 
 /* ─── Glass utility ─────────────────────────────────────── */
 .glass {
-  background: rgba(255, 255, 255, 0.055);
+  background: rgba(14, 14, 20, 0.72);
   -webkit-backdrop-filter: blur(24px) saturate(160%);
   backdrop-filter: blur(24px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 18px;
 }
 
 .glass-sm {
-  background: rgba(255, 255, 255, 0.045);
+  background: rgba(14, 14, 20, 0.68);
   -webkit-backdrop-filter: blur(16px) saturate(140%);
   backdrop-filter: blur(16px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 12px;
 }
 
@@ -88,7 +88,7 @@ html, body, main {
   pointer-events: none;
   z-index: 20;
 }
-.dim-overlay.is-dim   { background: rgba(0, 0, 0, 0.58); }
+.dim-overlay.is-dim   { background: rgba(0, 0, 0, 0.58); z-index: 5; }
 .dim-overlay.dim-25   { background: rgba(0, 0, 0, 0.25) !important; transition: background 0.4s; }
 .dim-overlay.dim-50   { background: rgba(0, 0, 0, 0.50) !important; transition: background 0.4s; }
 .dim-overlay.dim-75   { background: rgba(0, 0, 0, 0.75) !important; transition: background 0.4s; }
@@ -155,10 +155,10 @@ html, body, main {
 
 /* Section 2: dashboard — compact clock + widgets + links */
 .section-dashboard {
-  justify-content: center;
+  justify-content: safe center;
   gap: 0.9rem;
-  padding: 1.5rem 2rem;
-  overflow: hidden;
+  padding: 3.5rem 2rem 2.5rem;
+  overflow-y: auto;
 }
 .section-dashboard .clock-hm {
   font-size: clamp(3.5rem, 10vw, 6.5rem);
@@ -257,7 +257,14 @@ html, body, main {
   width: 100%;
   max-width: 1080px;
 }
-.widget-row > * { flex: 1; min-width: 0; }
+.widget-row > * { flex: 1 1 220px; min-width: 0; max-height: 300px; overflow-y: auto; }
+@media (max-width: 900px) {
+  .widget-row { flex-wrap: wrap; }
+  .widget-row > * { flex: 1 1 calc(50% - 0.5rem); }
+}
+@media (max-width: 560px) {
+  .widget-row > * { flex: 1 1 100%; }
+}
 
 /* ─── Quick links ────────────────────────────────────────── */
 .links-grid {
@@ -721,7 +728,7 @@ html, body, main {
   font-size: 0.6rem;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.25);
+  color: rgba(255,255,255,0.52);
   margin-bottom: 0.1rem;
   display: flex;
   align-items: center;
@@ -828,62 +835,87 @@ html, body, main {
 
 .tracker-btn.running:hover { background: rgba(255,100,100,0.2); }
 
+.tracker-sessions-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-height: 0;
+}
+
 .tracker-sessions {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.28rem;
   margin-top: 0.1rem;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-right: 0.2rem;
 }
 
 .tracker-session {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.65rem;
-  color: rgba(255,255,255,0.35);
+  font-size: 0.68rem;
+  color: rgba(255,255,255,0.68);
 }
 
 .tracker-session-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tracker-session-dur { color: rgba(150,120,255,0.6); flex-shrink: 0; }
+.tracker-session-dur { color: rgba(175,150,255,0.88); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+
+.tracker-toggle-more {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 0.15rem 0;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  color: rgba(175,150,255,0.82);
+  cursor: pointer;
+}
+.tracker-toggle-more:hover { color: rgba(205,188,255,1); }
 
 /* ─── Feed section ───────────────────────────────────────── */
 .section-feed {
-  overflow: hidden;
+  overflow-y: auto;
+  padding: 3.5rem 0 3rem;
 }
 
 .feed-section {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-auto-rows: minmax(0, 1fr);
-  gap: 0.75rem;
-  padding: 0 1.5rem 1.5rem;
-  max-width: 1100px;
+  grid-auto-rows: auto;
+  align-items: start;
+  gap: 0.85rem;
+  padding: 0 1.5rem 2rem;
+  max-width: 1120px;
   margin: 0 auto;
   width: 100%;
-  height: 100%;
 }
 
 /* Last item fills remaining columns in its row */
+.feed-section > * { min-width: 0; overflow: hidden; }
 .feed-section > *:last-child:nth-child(3n+2) { grid-column: span 2; }
 .feed-section > *:last-child:nth-child(3n+1) { grid-column: span 3; }
 
-@media (max-width: 860px) {
+@media (max-width: 1023px) {
   .feed-section { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .feed-section > *:last-child:nth-child(2n+1) { grid-column: span 2; }
   .feed-section > *:last-child:nth-child(3n+2) { grid-column: unset; }
 }
-@media (max-width: 520px) {
+@media (max-width: 699px) {
   .feed-section { grid-template-columns: 1fr; }
   .feed-section > *:last-child { grid-column: unset; }
 }
 
 /* ─── Feed widget ────────────────────────────────────────── */
 .feed-widget {
-  padding: 0.75rem 1rem;
+  padding: 0.85rem 1rem;
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
   min-height: 0;
+  max-height: 360px;
   overflow-y: auto;
 }
 
@@ -908,7 +940,7 @@ html, body, main {
   font-size: 0.6rem;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.25);
+  color: rgba(255,255,255,0.52);
   margin-bottom: 0.1rem;
   display: flex;
   align-items: center;
