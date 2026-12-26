@@ -927,11 +927,11 @@ html, body, main {
 }
 
 .bento-full { grid-column: span 12; }
-.bento-brief { grid-column: span 7; min-height: 152px; max-height: 260px; }
+.bento-brief { grid-column: span 7; min-height: 0; max-height: 260px; align-self: start; }
 .bento-brief.is-expanded { max-height: 460px; }
-.bento-brief.is-compact { min-height: 0; max-height: 64px; }
-.bento-media { grid-column: span 5; min-height: 152px; max-height: 260px; overflow: visible; }
-.bento-media.is-compact { min-height: 0; max-height: 92px; }
+.bento-brief.is-compact { min-height: 0; max-height: none; }
+.bento-media { grid-column: span 5; min-height: 0; max-height: 260px; overflow: visible; align-self: start; }
+.bento-media.is-compact { min-height: 0; max-height: none; }
 .bento-projects { grid-column: span 7; height: 360px; }
 .bento-projects.bento-span-full { grid-column: span 12; height: 360px; }
 .bento-reminders { grid-column: span 5; height: 360px; }
@@ -1008,6 +1008,19 @@ html, body, main {
   .bento-photos,
   .bento-photos.bento-photos-wide {
     height: 240px;
+  }
+  .bento-brief,
+  .bento-brief.is-compact,
+  .bento-media,
+  .bento-media.is-compact {
+    height: auto;
+    min-height: 0;
+    max-height: none;
+  }
+  .bento-brief.is-expanded {
+    height: auto;
+    min-height: 0;
+    max-height: 420px;
   }
 }
 
@@ -2868,18 +2881,20 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 
 /* ─── Unified Brief + Weather/Music Top Strip ────────────── */
 .ub-card {
+  height: auto;
   gap: 0.5rem;
-  justify-content: space-between;
-  padding: 0.78rem 0.95rem;
+  justify-content: flex-start;
+  padding: 0.72rem 0.95rem;
 }
 .ub-brief-card.is-unconfigured {
   padding: 0.62rem 0.95rem;
   justify-content: center;
 }
 .ub-media-card {
+  height: auto;
   overflow: visible;
-  justify-content: space-between;
-  gap: 0.6rem;
+  justify-content: flex-start;
+  gap: 0.52rem;
 }
 .ub-media-card.is-compact {
   padding: 0.56rem 0.95rem;
@@ -3227,14 +3242,45 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 }
 
 @media (max-width: 699px) {
+  .ub-card {
+    padding: 0.68rem 0.85rem;
+    gap: 0.44rem;
+  }
   .ub-brief-head {
     flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.36rem;
+  }
+  .ub-brief-title-row {
+    flex-wrap: wrap;
+    flex: 1 1 auto;
+    row-gap: 0.2rem;
+  }
+  .ub-kicker {
+    font-size: 0.6rem;
+    letter-spacing: 0.08em;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ub-unconf-inline {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.3;
+  }
+  .ub-headline {
+    font-size: 0.78rem;
+    line-height: 1.32;
+    overflow-wrap: anywhere;
   }
   .ub-tabs {
     overflow-x: auto;
     max-width: 100%;
   }
+  .bento-brief,
   .bento-brief.is-compact,
+  .bento-media,
   .bento-media.is-compact {
     max-height: none;
     min-height: 0;
