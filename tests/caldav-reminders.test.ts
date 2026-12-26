@@ -4,6 +4,7 @@ import {
   serializeVtodo,
   applyVtodoCompletion,
   resolveCaldavHref,
+  fetchReminders,
   createReminder,
   toggleReminder,
 } from "@/lib/caldav";
@@ -221,5 +222,35 @@ describe("CalDAV SSRF protection & mutation helpers", () => {
     const [, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
     expect(init.method).toBe("PUT");
     expect((init.headers as Record<string, string>)["If-None-Match"]).toBe("*");
+  });
+
+  it("fetchReminders ignores cross-origin PROPFIND hrefs", async () => {
+    const calledUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        calledUrls.push(String(url));
+        if (init.method === "PROPFIND") {
+          return new Response(
+            `<d:multistatus>
+              <d:response><d:href>https://evil.example/cal/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set></d:prop></d:propstat></d:response>
+              <d:response><d:href>/remote.php/dav/calendars/user/tasks/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set></d:prop></d:propstat></d:response>
+            </d:multistatus>`,
+            { status: 200 }
+          );
+        }
+        return new Response(
+          `<d:multistatus><d:response><d:href>/remote.php/dav/calendars/user/tasks/r1.ics</d:href><d:propstat><d:prop><d:getetag>"e1"</d:getetag><c:calendar-data>BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:r1\r\nSUMMARY:Safe task\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR</c:calendar-data></d:prop></d:propstat></d:response></d:multistatus>`,
+          { status: 200 }
+        );
+      })
+    );
+
+    const res = await fetchReminders();
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("ok");
+    expect(res.body.reminders.map((r) => r.summary)).toEqual(["Safe task"]);
+    expect(calledUrls.some((u) => u.includes("evil.example"))).toBe(false);
+    expect(calledUrls).toContain("https://cloud.example.test/remote.php/dav/calendars/user/tasks/");
   });
 });
