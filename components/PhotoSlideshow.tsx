@@ -20,7 +20,8 @@ export default function PhotoSlideshow() {
       .then((r) => r.json())
       .then(({ photos: data }) => {
         if (data && data.length > 0) setPhotos(data);
-      });
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -65,28 +66,28 @@ export default function PhotoSlideshow() {
   const current = photos[idx];
 
   return (
-    <div className="photo-widget feed-widget glass-sm">
-      <div className="feed-widget-header">
-        <span>Photos</span>
+    <div className="photo-widget photo-widget-bleed feed-widget glass-sm">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        key={current.id}
+        src={current.url}
+        alt={current.caption ?? ""}
+        className={`photo-img-bleed${fade ? " visible" : ""}`}
+      />
+      <div className="photo-overlay-top">
+        <span className="photo-overlay-label">Photos</span>
         <span className="photo-count">{idx + 1}/{photos.length}</span>
       </div>
-      <div className="photo-frame">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          key={current.id}
-          src={current.url}
-          alt={current.caption ?? ""}
-          className={`photo-img${fade ? " visible" : ""}`}
-        />
-        {photos.length > 1 && (
-          <>
-            <button type="button" className="photo-nav prev" onClick={prev} aria-label="Previous">‹</button>
-            <button type="button" className="photo-nav next" onClick={next} aria-label="Next">›</button>
-          </>
-        )}
-      </div>
+      {photos.length > 1 && (
+        <>
+          <button type="button" className="photo-nav prev" onClick={prev} aria-label="Previous photo">‹</button>
+          <button type="button" className="photo-nav next" onClick={next} aria-label="Next photo">›</button>
+        </>
+      )}
       {current.caption && (
-        <div className="photo-caption">{current.caption}</div>
+        <div className="photo-overlay-bottom">
+          <div className="photo-caption-bleed">{current.caption}</div>
+        </div>
       )}
     </div>
   );

@@ -56,27 +56,29 @@ export default function HackerNewsWidget() {
   }, []); // eslint-disable-line
 
   return (
-    <div className="feed-widget glass-sm">
+    <div className="feed-widget glass-sm hn-widget">
       <div className="feed-widget-header">Hacker News</div>
-      {loading && <div className="feed-empty">loading…</div>}
-      {!loading && error && <div className="feed-error">could not load</div>}
-      {!loading && !error && stories.map((s, i) => (
-        <a
-          key={s.id}
-          href={s.url ?? `https://news.ycombinator.com/item?id=${s.id}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="feed-item hn-item"
-        >
-          <span className="hn-rank">{i + 1}</span>
-          <span className="hn-body">
-            <span className="feed-item-title">{s.title}</span>
-            <span className="feed-item-meta">
-              {s.score} pts · {s.descendants ?? 0} comments · {domain(s.url)} · {timeAgo(s.time)}
+      <div className="feed-scroll hn-list">
+        {loading && <div className="feed-empty">loading…</div>}
+        {!loading && error && <div className="feed-error">could not load</div>}
+        {!loading && !error && stories.map((s, i) => (
+          <a
+            key={s.id}
+            href={s.url ?? `https://news.ycombinator.com/item?id=${s.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="feed-item hn-item"
+          >
+            <span className="hn-rank">{i + 1}</span>
+            <span className="hn-body">
+              <span className="feed-item-title">{s.title}</span>
+              <span className="feed-item-meta">
+                {s.score} pts · {s.descendants ?? 0} comments · {domain(s.url)} · {timeAgo(s.time)}
+              </span>
             </span>
-          </span>
-        </a>
-      ))}
+          </a>
+        ))}
+      </div>
     </div>
   );
 }

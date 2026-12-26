@@ -61,7 +61,13 @@ function isThisWeek(ts: unknown): boolean {
 
 const REFRESH_MS = 15 * 60 * 1000;
 
-export default function MomentumPanel() {
+export default function MomentumPanel({
+  embedded = false,
+  onConfiguredChange,
+}: {
+  embedded?: boolean;
+  onConfiguredChange?: (configured: boolean) => void;
+}) {
   const { authenticated } = useAuth();
   const [data, setData] = useState<LifeSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -76,12 +82,14 @@ export default function MomentumPanel() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d: LifeSnapshot | null) => {
         setData(d);
+        onConfiguredChange?.(Boolean(d?.configured));
         setLoading(false);
       })
       .catch(() => {
+        onConfiguredChange?.(false);
         setLoading(false);
       });
-  }, [authenticated]);
+  }, [authenticated, onConfiguredChange]);
 
   useEffect(() => {
     if (!authenticated) {
@@ -189,21 +197,8 @@ export default function MomentumPanel() {
     if (ok) setFoodInput("");
   };
 
-  return (
-    <div className="feed-widget glass-sm momentum-widget">
-      <div className="feed-widget-header">
-        <span>Momentum</span>
-        <button
-          type="button"
-          className="momentum-pill-btn"
-          disabled={saving === "water"}
-          onClick={handleWater}
-          title="Log 250ml water"
-        >
-          {saving === "water" ? "…" : "+250ml"}
-        </button>
-      </div>
-
+  const content = (
+    <div className="feed-scroll momentum-body">
       <div className="momentum-stats">
         <div className="momentum-stat">
           <span className="momentum-stat-val">{sleepHours !== null ? `${sleepHours}h` : "—"}</span>
@@ -282,6 +277,15 @@ export default function MomentumPanel() {
           />
           <button
             type="button"
+            className="momentum-pill-btn momentum-inline-water"
+            disabled={saving === "water"}
+            onClick={handleWater}
+            title="Log 250ml water"
+          >
+            {saving === "water" ? "…" : "+250ml"}
+          </button>
+          <button
+            type="button"
             className="task-add-btn"
             disabled={saving === "food" || !foodInput.trim()}
             onClick={handleFood}
@@ -296,6 +300,26 @@ export default function MomentumPanel() {
       {feedback && (
         <div className={feedback.kind === "err" ? "feed-error" : "momentum-feedback-ok"}>{feedback.text}</div>
       )}
+    </div>
+  );
+
+  if (embedded) return content;
+
+  return (
+    <div className="feed-widget glass-sm momentum-widget">
+      <div className="feed-widget-header">
+        <span>Momentum</span>
+        <button
+          type="button"
+          className="momentum-pill-btn"
+          disabled={saving === "water"}
+          onClick={handleWater}
+          title="Log 250ml water"
+        >
+          {saving === "water" ? "…" : "+250ml"}
+        </button>
+      </div>
+      {content}
     </div>
   );
 }

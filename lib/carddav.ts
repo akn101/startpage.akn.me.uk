@@ -30,18 +30,70 @@ export interface UpcomingBirthday {
 
 const CARDDAV_TIMEOUT_MS = 6000;
 
-function cardCfg() {
-  const explicit = (process.env.CARDDAV_URL ?? "").trim();
-  const calUrl = (process.env.CALDAV_URL ?? "").trim();
-  let url = explicit;
-
-  if (!url && calUrl && calUrl.includes("/calendars/")) {
-    url = calUrl.replace("/calendars/", "/addressbooks/");
+/**
+ * Derives the Nextcloud CardDAV addressbook URL from env vars.
+ * - Explicit `CARDDAV_URL` wins (validated as http/https).
+ * - Otherwise parses `CALDAV_URL` origin + `CALDAV_USERNAME` (fallback `akn`)
+ *   and targets `<origin>/remote.php/dav/addressbooks/users/<username>/contacts/`.
+ */
+export function resolveCarddavUrl(
+  env: { carddavUrl?: string; caldavUrl?: string; caldavUsername?: string } = {
+    carddavUrl: process.env.CARDDAV_URL,
+    caldavUrl: process.env.CALDAV_URL,
+    caldavUsername: process.env.CALDAV_USERNAME,
+  }
+): string {
+  const explicit = (env.carddavUrl ?? "").trim();
+  if (explicit) {
+    try {
+      const parsed = new URL(explicit);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        if (parsed.username || parsed.password) return "";
+        return parsed.toString();
+      }
+    } catch {
+      return "";
+    }
+    return "";
   }
 
+  const calUrl = (env.caldavUrl ?? "").trim();
+  if (!calUrl) return "";
+
+  try {
+    const parsed = new URL(calUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    if (parsed.username || parsed.password) return "";
+    const username = (env.caldavUsername ?? "").trim() || "akn";
+    return `${parsed.origin}/remote.php/dav/addressbooks/users/${encodeURIComponent(username)}/contacts/`;
+  } catch {
+    return "";
+  }
+}
+
+/** Validates that a discovered CardDAV href resolves to the exact configured origin. */
+export function resolveCarddavHref(href: string, baseUrl: string): string | null {
+  const trimmed = href.trim();
+  if (!trimmed || /[\r\n]/.test(trimmed) || trimmed.startsWith("//")) return null;
+  try {
+    const base = new URL(baseUrl);
+    const resolved = new URL(trimmed, base);
+    if (resolved.protocol !== "https:" && resolved.protocol !== "http:") return null;
+    if (resolved.username || resolved.password) return null;
+    if (resolved.origin !== base.origin) return null;
+    if (trimmed.includes("..") || resolved.pathname.includes("..")) return null;
+    resolved.hash = "";
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+function cardCfg() {
+  const url = resolveCarddavUrl();
   return {
     url,
-    user: process.env.CALDAV_USERNAME ?? "",
+    user: (process.env.CALDAV_USERNAME ?? "").trim(),
     pass: process.env.CALDAV_PASSWORD ?? "",
   };
 }
@@ -313,11 +365,12 @@ async function discoverAddressbooks(url: string, auth: string): Promise<string[]
 }
 
 async function fetchAddressbookCards(
-  origin: string,
+  baseUrl: string,
   path: string,
   auth: string
 ): Promise<{ ok: boolean; cards: ContactCard[] }> {
-  const target = path.startsWith("http") ? path : `${origin}${path}`;
+  const target = resolveCarddavHref(path, baseUrl);
+  if (!target) return { ok: false, cards: [] };
   const body = `<?xml version="1.0" encoding="UTF-8"?>
 <card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">
   <d:prop>
@@ -362,11 +415,13 @@ export async function fetchContactsPayload(): Promise<{
   try {
     const auth = basicAuth(user, pass);
     const parsedUrl = new URL(url);
-    const discovered = await discoverAddressbooks(url, auth);
-    const paths = discovered.length > 0 ? discovered : [parsedUrl.pathname];
+    const discovered = (await discoverAddressbooks(url, auth))
+      .map((p) => resolveCarddavHref(p, url))
+      .filter((p): p is string => Boolean(p));
+    const paths = discovered.length > 0 ? discovered : [parsedUrl.toString()];
 
     const results = await Promise.allSettled(
-      paths.map((p) => fetchAddressbookCards(parsedUrl.origin, p, auth))
+      paths.map((p) => fetchAddressbookCards(url, p, auth))
     );
 
     const fulfilled = results

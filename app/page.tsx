@@ -29,10 +29,9 @@ const Assignments      = dynamic(() => import("@/components/Assignments"),      
 const HackerNews       = dynamic(() => import("@/components/HackerNews"),        { ssr: false });
 const ThoughtsFeed     = dynamic(() => import("@/components/ThoughtsFeed"),      { ssr: false });
 const DisplayShell     = dynamic(() => import("@/components/display/DisplayShell"), { ssr: false });
-const ExamCountdown    = dynamic(() => import("@/components/ExamCountdown"),        { ssr: false });
-const MomentumPanel    = dynamic(() => import("@/components/MomentumPanel"),        { ssr: false });
-const RemindersWidget  = dynamic(() => import("@/components/RemindersWidget"),      { ssr: false });
-const PeoplePanel      = dynamic(() => import("@/components/PeoplePanel"),          { ssr: false });
+const ExamCountdown      = dynamic(() => import("@/components/ExamCountdown"),        { ssr: false });
+const RemindersWidget    = dynamic(() => import("@/components/RemindersWidget"),      { ssr: false });
+const MomentumPeopleCard = dynamic(() => import("@/components/MomentumPeopleCard"),   { ssr: false });
 
 type DimLevel = 0 | 25 | 50 | 75 | 90;
 
@@ -269,21 +268,53 @@ export default function Page() {
             <QuickLinks />
           </section>
 
-          {/* Section 3: Feed tiles */}
+          {/* Section 3: Balanced 12-column Bento Feed */}
           <section className="snap-section section-feed">
-            <div className="feed-section">
-              {modules.examCountdown && <ExamCountdown />}
-              {modules.assignments && <Assignments />}
-              {modules.momentum && authenticated && <MomentumPanel />}
-              {modules.reminders && authenticated && <RemindersWidget />}
-              {modules.people && authenticated && <PeoplePanel />}
-              <ProjectTracker />
-              <GitHubPRs />
-              <HackerNews />
-              <CalendarWidget />
-              <PhotoSlideshow />
-              {modules.cameraMonitor && <RecentVisitors />}
-              <ThoughtsFeed />
+            <div className={`feed-section${authenticated ? " is-authed" : " is-public"}`}>
+              {modules.examCountdown && (
+                <div className="bento-slot bento-full"><ExamCountdown /></div>
+              )}
+              {modules.assignments && (
+                <div className="bento-slot bento-full"><Assignments /></div>
+              )}
+
+              {/* Row 1: Projects (7) + Reminders (5) — Projects expands to 12 when signed out */}
+              <div className={`bento-slot bento-projects${!(modules.reminders && authenticated) ? " bento-span-full" : ""}`}>
+                <ProjectTracker />
+              </div>
+              {modules.reminders && authenticated && (
+                <div className="bento-slot bento-reminders">
+                  <RemindersWidget />
+                </div>
+              )}
+
+              {/* Row 2: Calendar (4) + GitHub (4) + Hacker News (4) */}
+              <div className="bento-slot bento-calendar">
+                <CalendarWidget />
+              </div>
+              <div className="bento-slot bento-github">
+                <GitHubPRs />
+              </div>
+              <div className="bento-slot bento-hn">
+                <HackerNews />
+              </div>
+
+              {/* Row 3: Momentum & People (5) + Photos (3) + Thoughts (4) */}
+              {(modules.momentum || modules.people) && authenticated && (
+                <div className="bento-slot bento-momentum-people">
+                  <MomentumPeopleCard />
+                </div>
+              )}
+              <div className={`bento-slot bento-photos${!((modules.momentum || modules.people) && authenticated) ? " bento-photos-wide" : ""}`}>
+                <PhotoSlideshow />
+              </div>
+              <div className={`bento-slot bento-thoughts${!((modules.momentum || modules.people) && authenticated) ? " bento-thoughts-wide" : ""}`}>
+                <ThoughtsFeed />
+              </div>
+
+              {modules.cameraMonitor && (
+                <div className="bento-slot bento-full"><RecentVisitors /></div>
+              )}
             </div>
           </section>
 

@@ -146,3 +146,180 @@ describe("authenticated behaviour of people and life proxies", () => {
     expect(await okPost.json()).toMatchObject({ ok: true, kind: "pursuit" });
   });
 });
+
+describe("unified projects and github-autofix routes", () => {
+  it("/api/integrations/projects requires owner auth (GET/POST/PATCH)", async () => {
+    const { GET, POST, PATCH } = await load("@/app/api/integrations/projects/route");
+    expect((await GET()).status).toBe(401);
+    expect(
+      (
+        await POST(
+          new Request("http://t/api/integrations/projects", {
+            method: "POST",
+            body: JSON.stringify({ type: "project", data: { name: "Demo" } }),
+          })
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await PATCH(
+          new Request("http://t/api/integrations/projects", {
+            method: "PATCH",
+            body: JSON.stringify({ id: "t1", status: "Done" }),
+          })
+        )
+      ).status
+    ).toBe(401);
+  });
+
+  it("/api/integrations/projects merges life-api /life/projects and forwards sync_caldav", async () => {
+    mockAuthed = true;
+    process.env.LIFE_API_TOKEN = "dummy-life-token";
+    delete process.env.NOTION_TOKEN;
+
+    const captured: { url: string; method?: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string, init: RequestInit = {}) => {
+        captured.push({
+          url: u,
+          method: init.method,
+          body: init.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        if (init.method === "POST") {
+          return new Response(JSON.stringify({ id: "dav-p2" }), { status: 200 });
+        }
+        if (init.method === "PATCH") {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            projects: [
+              {
+                id: "dav-p1",
+                name: "Slate",
+                category: "Work",
+                color: "blue",
+                status: "Active",
+                tasks: [{ id: "dt1", title: "Ship Bento", status: "In Progress" }],
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      })
+    );
+
+    const { GET, POST, PATCH } = await load("@/app/api/integrations/projects/route");
+    const getRes = await GET();
+    expect(getRes.status).toBe(200);
+    const data = await getRes.json();
+    expect(data.lifeStatus).toBe("ok");
+    expect(data.projects[0]).toMatchObject({ id: "dav-p1", name: "Slate", source: "dav" });
+    expect(data.tasks[0]).toMatchObject({ id: "dt1", title: "Ship Bento", source: "dav" });
+
+    const postRes = await POST(
+      new Request("http://t/api/integrations/projects", {
+        method: "POST",
+        body: JSON.stringify({ type: "task", data: { title: "Verify DAV", project: "Slate" } }),
+      })
+    );
+    expect(postRes.status).toBe(200);
+    expect(captured.find((c) => c.method === "POST")?.body).toMatchObject({
+      type: "task",
+      title: "Verify DAV",
+      project: "Slate",
+      sync_caldav: true,
+    });
+
+    const patchRes = await PATCH(
+      new Request("http://t/api/integrations/projects", {
+        method: "PATCH",
+        body: JSON.stringify({ id: "dt1", status: "Done", source: "dav" }),
+      })
+    );
+    expect(patchRes.status).toBe(200);
+    expect(captured.find((c) => c.method === "PATCH")?.body).toMatchObject({
+      id: "dt1",
+      status: "Done",
+      sync_caldav: true,
+    });
+  });
+
+  it("/api/integrations/github-autofix enforces 401, repo regex, 503 unconfigured, and handoff dispatch", async () => {
+    const { POST } = await load("@/app/api/integrations/github-autofix/route");
+    const valid = {
+      repo: "aknhq/startpage",
+      title: "CI build failed",
+      url: "https://github.com/aknhq/startpage/pull/10",
+      pr: 10,
+      kind: "prs",
+    };
+
+    expect(
+      (await POST(new Request("http://t/api/integrations/github-autofix", { method: "POST", body: JSON.stringify(valid) }))).status
+    ).toBe(401);
+
+    mockAuthed = true;
+    // Invalid repo strings
+    for (const badRepo of ["no-slash", "a/b/c", "../evil", "owner/name;rm -rf /", ""]) {
+      const r = await POST(
+        new Request("http://t/api/integrations/github-autofix", {
+          method: "POST",
+          body: JSON.stringify({ ...valid, repo: badRepo }),
+        })
+      );
+      expect(r.status).toBe(400);
+    }
+
+    // Unsafe URL scheme
+    const badUrl = await POST(
+      new Request("http://t/api/integrations/github-autofix", {
+        method: "POST",
+        body: JSON.stringify({ ...valid, url: "javascript:alert(1)" }),
+      })
+    );
+    expect(badUrl.status).toBe(400);
+
+    // Unconfigured -> clean 503
+    const unconf = await POST(
+      new Request("http://t/api/integrations/github-autofix", {
+        method: "POST",
+        body: JSON.stringify(valid),
+      })
+    );
+    expect(unconf.status).toBe(503);
+    expect(await unconf.json()).toMatchObject({
+      configured: false,
+      error: "Set LIFE_API_URL and LIFE_API_TOKEN in Vercel to dispatch to Aria",
+    });
+
+    // Configured -> posts handoff to Aria
+    process.env.LIFE_API_TOKEN = "dummy-life-token";
+    let sent: { url: string; body: Record<string, unknown> } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string, init: RequestInit = {}) => {
+        sent = { url: u, body: JSON.parse(String(init.body)) };
+        return new Response(JSON.stringify({ id: "h-123" }), { status: 200 });
+      })
+    );
+
+    const ok = await POST(
+      new Request("http://t/api/integrations/github-autofix", {
+        method: "POST",
+        body: JSON.stringify(valid),
+      })
+    );
+    expect(ok.status).toBe(200);
+    expect(sent).not.toBeNull();
+    expect(sent!.url).toMatch(/\/handoffs$/);
+    expect(sent!.body).toMatchObject({
+      from_agent: "user",
+      to_agent: "aria",
+      priority: "normal",
+      wake: true,
+    });
+  });
+});
