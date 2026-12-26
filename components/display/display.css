@@ -1,0 +1,556 @@
+/* ─── White E-Ink Display System (/display & inline DisplayShell) ─── */
+
+.display-root,
+.display-root-inline {
+  --eink-bg: #f6f5f0;
+  --eink-surface: #efeee8;
+  --eink-ink: #111111;
+  --eink-ink-2: #363530;
+  --eink-muted: #525049;
+  --eink-rule: #111111;
+  --eink-rule-soft: rgba(17, 17, 17, 0.28);
+  --eink-cell-0: rgba(17, 17, 17, 0.08);
+  --eink-cell-1: rgba(17, 17, 17, 0.26);
+  --eink-cell-2: rgba(17, 17, 17, 0.48);
+  --eink-cell-3: rgba(17, 17, 17, 0.72);
+  --eink-cell-4: #111111;
+
+  background: var(--eink-bg);
+  color: var(--eink-ink);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.display-root[data-paper="pure"],
+.display-root-inline[data-paper="pure"] {
+  --eink-bg: #ffffff;
+  --eink-surface: #f4f4f4;
+  --eink-ink: #000000;
+  --eink-ink-2: #1a1a1a;
+  --eink-muted: #333333;
+  --eink-rule: #000000;
+  --eink-rule-soft: rgba(0, 0, 0, 0.35);
+  --eink-cell-0: #eaeaea;
+  --eink-cell-1: #b8b8b8;
+  --eink-cell-2: #767676;
+  --eink-cell-3: #3b3b3b;
+  --eink-cell-4: #000000;
+}
+
+.display-root[data-paper="pure"] *,
+.display-root-inline[data-paper="pure"] * {
+  transition: none !important;
+  animation: none !important;
+}
+
+.display-root {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+.display-root-inline {
+  width: 100%;
+  height: 100%;
+  border: 1.5px solid var(--eink-rule);
+  border-radius: 6px;
+}
+
+.display-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+}
+
+.display-close-btn {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.75rem;
+  z-index: 201;
+  width: 2rem;
+  height: 2rem;
+  border: 1.5px solid var(--eink-bg);
+  background: var(--eink-ink);
+  color: var(--eink-bg);
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+}
+
+/* ── Header Bar ───────────────────────────────────────────── */
+.eink-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.65rem 1.25rem;
+  background: var(--eink-ink);
+  color: var(--eink-bg);
+  border-bottom: 1.5px solid var(--eink-rule);
+  flex-shrink: 0;
+}
+
+.eink-header-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.eink-header-meta {
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--eink-bg);
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+/* ── Body & Split Layout ──────────────────────────────────── */
+.display-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.display-panel-slot {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.eink-body {
+  flex: 1;
+  padding: 1.15rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.eink-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.eink-col {
+  padding: 1.05rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.eink-col + .eink-col {
+  border-left: 1.5px solid var(--eink-rule);
+}
+
+.eink-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1.5px solid var(--eink-rule);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--eink-ink);
+  flex-shrink: 0;
+}
+
+.eink-section-count {
+  font-weight: 600;
+  color: var(--eink-muted);
+}
+
+.eink-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.eink-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.42rem 0;
+  border-bottom: 1px dashed var(--eink-rule-soft);
+  font-size: 0.82rem;
+  line-height: 1.38;
+  min-width: 0;
+}
+
+.eink-row:last-child {
+  border-bottom: none;
+}
+
+.eink-row-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--eink-ink);
+  font-weight: 500;
+}
+
+.eink-row-sub {
+  font-size: 0.7rem;
+  color: var(--eink-muted);
+  margin-top: 0.12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eink-row-time {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--eink-ink-2);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.eink-badge {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--eink-rule);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.eink-badge--solid {
+  background: var(--eink-ink);
+  color: var(--eink-bg);
+}
+
+.eink-state {
+  font-size: 0.8rem;
+  color: var(--eink-muted);
+  padding: 0.4rem 0;
+  line-height: 1.5;
+}
+
+/* ── Glance 2×2 Grid ──────────────────────────────────────── */
+.eink-glance-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.eink-cell {
+  padding: 1.1rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.35rem;
+  min-width: 0;
+  overflow: hidden;
+  border-right: 1.5px solid var(--eink-rule);
+  border-bottom: 1.5px solid var(--eink-rule);
+}
+
+.eink-cell:nth-child(2n) {
+  border-right: none;
+}
+
+.eink-cell:nth-child(n+3) {
+  border-bottom: none;
+}
+
+.eink-cell--invert {
+  background: var(--eink-ink);
+  color: var(--eink-bg);
+}
+
+.eink-cell-label {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--eink-muted);
+}
+
+.eink-cell--invert .eink-cell-label {
+  color: var(--eink-bg);
+  opacity: 0.78;
+}
+
+.eink-clock {
+  font-size: clamp(3rem, 7.5vw, 5.2rem);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+.eink-clock-sec {
+  font-size: 0.36em;
+  font-weight: 500;
+  margin-left: 0.12em;
+  opacity: 0.72;
+}
+
+.eink-date {
+  font-size: 0.85rem;
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.eink-big-val {
+  font-size: clamp(1.35rem, 2.8vw, 2.15rem);
+  font-weight: 600;
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eink-sub-val {
+  font-size: 0.78rem;
+  color: var(--eink-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Brief & Health ───────────────────────────────────────── */
+.eink-brief-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--eink-ink);
+}
+
+.eink-brief-summary {
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--eink-ink-2);
+  white-space: pre-wrap;
+  overflow: hidden;
+}
+
+.eink-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1.5px solid var(--eink-rule);
+  border-left: 1.5px solid var(--eink-rule);
+}
+
+.eink-metric-cell {
+  padding: 0.75rem 0.85rem;
+  border-right: 1.5px solid var(--eink-rule);
+  border-bottom: 1.5px solid var(--eink-rule);
+  background: var(--eink-bg);
+}
+
+.eink-metric-val {
+  font-size: clamp(1.25rem, 2.4vw, 1.85rem);
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--eink-ink);
+}
+
+.eink-metric-lbl {
+  margin-top: 0.2rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--eink-muted);
+}
+
+/* ── GitHub Contribution Grid (Crisp Monochrome Squares) ──── */
+.eink-gh-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.eink-gh-stats {
+  display: flex;
+  gap: 1.6rem;
+}
+
+.eink-gh-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 3px;
+  overflow: hidden;
+  padding: 0.35rem 0;
+}
+
+.eink-gh-sq {
+  width: 100%;
+  aspect-ratio: 1;
+  min-width: 7px;
+  max-width: 14px;
+  border: 1px solid var(--eink-rule-soft);
+}
+
+.eink-gh-lvl-0 { background: var(--eink-cell-0); }
+.eink-gh-lvl-1 { background: var(--eink-cell-1); }
+.eink-gh-lvl-2 { background: var(--eink-cell-2); }
+.eink-gh-lvl-3 { background: var(--eink-cell-3); }
+.eink-gh-lvl-4 { background: var(--eink-cell-4); border-color: var(--eink-rule); }
+
+/* ── Focus Pomodoro Panel ─────────────────────────────────── */
+.eink-focus {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 1rem;
+  padding: 1.5rem;
+}
+
+.eink-focus-clock {
+  font-size: clamp(3.5rem, 11vw, 6.5rem);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--eink-ink);
+}
+
+.eink-progress-track {
+  width: min(440px, 85%);
+  height: 10px;
+  border: 1.5px solid var(--eink-rule);
+  background: var(--eink-bg);
+  overflow: hidden;
+}
+
+.eink-progress-fill {
+  height: 100%;
+  background: var(--eink-ink);
+}
+
+.eink-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.eink-btn {
+  padding: 0.42rem 0.9rem;
+  border: 1.5px solid var(--eink-rule);
+  background: var(--eink-bg);
+  color: var(--eink-ink);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.eink-btn--solid {
+  background: var(--eink-ink);
+  color: var(--eink-bg);
+}
+
+.eink-focus-quote {
+  margin-top: 0.5rem;
+  max-width: 34rem;
+  font-size: 0.92rem;
+  font-style: italic;
+  color: var(--eink-ink-2);
+  line-height: 1.5;
+}
+
+/* ── Footer Bar (Labelled Panels + Controls) ──────────────── */
+.eink-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 1rem;
+  border-top: 1.5px solid var(--eink-rule);
+  background: var(--eink-surface);
+  flex-shrink: 0;
+}
+
+.eink-tabs,
+.eink-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.eink-tab,
+.eink-ctrl {
+  padding: 0.28rem 0.6rem;
+  border: 1px solid var(--eink-rule);
+  background: var(--eink-bg);
+  color: var(--eink-ink);
+  font: inherit;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.eink-tab--active,
+.eink-ctrl--active {
+  background: var(--eink-ink);
+  color: var(--eink-bg);
+}
+
+@media (max-width: 720px) {
+  .eink-split,
+  .eink-glance-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+  }
+
+  .eink-col + .eink-col {
+    border-left: none;
+    border-top: 1.5px solid var(--eink-rule);
+  }
+
+  .eink-cell {
+    border-right: none;
+    border-bottom: 1.5px solid var(--eink-rule);
+  }
+
+  .eink-cell:last-child {
+    border-bottom: none;
+  }
+}

@@ -12,9 +12,11 @@
   "dependencies": {
     "@anthropic-ai/bedrock-sdk": "^0.26.4",
     "@anthropic-ai/sdk": "^0.78.0",
+    "@aws-sdk/client-polly": "^3.1168.0",
     "@supabase/supabase-js": "^2.121.0",
     "@vladmandic/face-api": "^1.7.15",
     "cmdk": "^1.1.1",
+    "ical.js": "2.2.1",
     "jose": "^6.2.2",
     "next": "16.5.3",
     "react": "^18",

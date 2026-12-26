@@ -2,186 +2,182 @@
 
 import { useState, useEffect } from "react";
 
-interface NotionProject { id: string; name: string; status: string }
-interface NotionTask    { id: string; title: string; status: string; project: string }
-interface Session       { project: string | null; duration_s: number; started_at: string }
-interface ContribDay    { date: string; contributionCount: number }
-interface ContribWeek   { contributionDays: ContribDay[] }
+interface ProjectItem { id?: string; name: string; status?: string; category?: string }
+interface PRItem { title: string; repo?: string; url?: string; ci?: string | null; number?: number }
+interface ContribDay { date: string; contributionCount: number }
+interface ContribWeek { contributionDays: ContribDay[] }
 
-function weekStart(): Date {
-  const d = new Date();
-  const day = d.getDay();
-  d.setDate(d.getDate() + (day === 0 ? -6 : 1 - day));
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-function fmtDur(s: number): string {
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (h === 0) return `${m}m`;
-  return m > 0 ? `${h}h ${m}m` : `${h}h`;
-}
-function cell(n: number): string {
-  if (n === 0) return "·";
-  if (n <= 2)  return "░";
-  if (n <= 5)  return "▒";
-  if (n <= 9)  return "▓";
-  return "█";
-}
-function cellColor(n: number): string {
-  if (n === 0) return "#ddd";
-  if (n <= 2)  return "#bbb";
-  if (n <= 5)  return "#777";
-  if (n <= 9)  return "#333";
-  return "#000";
+function level(count: number): number {
+  if (count <= 0) return 0;
+  if (count <= 2) return 1;
+  if (count <= 5) return 2;
+  if (count <= 9) return 3;
+  return 4;
 }
 
-const DAY_LABELS = ["S", "M", "T", "W", "T", "F", "S"];
+function ciTag(ci?: string | null): { text: string; solid: boolean } {
+  const s = (ci || "").toLowerCase();
+  if (s === "success" || s === "pass" || s === "passed") return { text: "PASS", solid: false };
+  if (s === "failure" || s === "failed" || s === "error") return { text: "FAIL", solid: true };
+  if (s === "pending" || s === "in_progress") return { text: "RUN", solid: false };
+  return { text: "OPEN", solid: false };
+}
 
 export default function DevPanel() {
-  const [projects, setProjects] = useState<NotionProject[]>([]);
-  const [tasks, setTasks]       = useState<NotionTask[]>([]);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [weeks, setWeeks]       = useState<ContribWeek[]>([]);
-  const [total, setTotal]       = useState(0);
-  const [streak, setStreak]     = useState(0);
-  const [updated, setUpdated]   = useState(new Date());
-
-  const load = async () => {
-    const [t, s, g] = await Promise.allSettled([
-      fetch("/api/tasks").then((r) => r.json()),
-      fetch("/api/data/sessions").then((r) => r.json()),
-      fetch("/api/display/github-grid").then((r) => r.json()),
-    ]);
-    if (t.status === "fulfilled") {
-      setProjects(t.value.projects ?? []);
-      setTasks(t.value.tasks ?? []);
-    }
-    if (s.status === "fulfilled") {
-      setSessions(Array.isArray(s.value) ? s.value : (s.value.sessions ?? []));
-    }
-    if (g.status === "fulfilled") {
-      setWeeks(g.value.weeks ?? []);
-      setTotal(g.value.totalContributions ?? 0);
-      setStreak(g.value.streak ?? 0);
-    }
-    setUpdated(new Date());
-  };
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [projState, setProjState] = useState<"ok" | "auth" | "err">("ok");
+  const [prs, setPrs] = useState<PRItem[]>([]);
+  const [prState, setPrState] = useState<"ok" | "auth" | "err">("ok");
+  const [weeks, setWeeks] = useState<ContribWeek[]>([]);
+  const [total, setTotal] = useState(0);
+  const [streak, setStreak] = useState(0);
+  const [updated, setUpdated] = useState(() => new Date());
 
   useEffect(() => {
+    const load = async () => {
+      const [pRes, gRes, ghRes] = await Promise.allSettled([
+        fetch("/api/integrations/projects", { cache: "no-store" }),
+        fetch("/api/display/github-grid", { cache: "no-store" }),
+        fetch("/api/integrations/github", { cache: "no-store" }),
+      ]);
+
+      if (pRes.status === "fulfilled") {
+        if (pRes.value.status === 401 || pRes.value.status === 423) {
+          setProjState("auth");
+          setProjects([]);
+        } else if (!pRes.value.ok) {
+          setProjState("err");
+        } else {
+          const data = await pRes.value.json().catch(() => null);
+          const list = Array.isArray(data?.projects) ? (data.projects as ProjectItem[]) : [];
+          setProjects(
+            list.filter((p) => !["archived", "complete", "done"].includes((p.status || "").toLowerCase())).slice(0, 5)
+          );
+          setProjState("ok");
+        }
+      } else {
+        setProjState("err");
+      }
+
+      if (gRes.status === "fulfilled" && gRes.value.ok) {
+        const g = await gRes.value.json().catch(() => null);
+        setWeeks(Array.isArray(g?.weeks) ? g.weeks.slice(-20) : []);
+        setTotal(typeof g?.totalContributions === "number" ? g.totalContributions : 0);
+        setStreak(typeof g?.streak === "number" ? g.streak : 0);
+      }
+
+      if (ghRes.status === "fulfilled") {
+        if (ghRes.value.status === 401 || ghRes.value.status === 423) {
+          setPrState("auth");
+          setPrs([]);
+        } else if (!ghRes.value.ok) {
+          setPrState("err");
+        } else {
+          const d = await ghRes.value.json().catch(() => null);
+          setPrs(Array.isArray(d?.prs) ? d.prs.slice(0, 8) : []);
+          setPrState("ok");
+        }
+      } else {
+        setPrState("err");
+      }
+
+      setUpdated(new Date());
+    };
+
     load();
     const id = setInterval(load, 5 * 60 * 1000);
     return () => clearInterval(id);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
-  const ws = weekStart();
-  const weekSessions = sessions.filter((s) => new Date(s.started_at) >= ws);
-  const timeByProject: Record<string, number> = {};
-  for (const s of weekSessions) {
-    if (s.project) timeByProject[s.project] = (timeByProject[s.project] ?? 0) + s.duration_s;
-  }
-
-  const activeProjects = projects
-    .filter((p) => !["Archived", "Complete", "Done"].includes(p.status))
-    .slice(0, 7);
-
-  const inProgress = tasks.filter((t) => t.status === "In Progress");
   const updStr = updated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-
-  // Transpose weeks → rows by day-of-week
-  const rows: (ContribDay | null)[][] = Array.from({ length: 7 }, () => []);
-  for (const week of weeks) {
-    for (let d = 0; d < 7; d++) {
-      rows[d].push(week.contributionDays[d] ?? null);
+  const days: (ContribDay | null)[] = [];
+  for (const w of weeks) {
+    for (let i = 0; i < 7; i++) {
+      days.push(w.contributionDays?.[i] ?? null);
     }
   }
 
   return (
     <>
-      <div className="display-title-bar">
-        <div className="display-title-bar-left">Dev</div>
-        <div className="display-title-bar-right">startpage · {updStr}</div>
-      </div>
+      <header className="eink-header">
+        <span className="eink-header-title">Dev &amp; Projects</span>
+        <span className="eink-header-meta">Updated {updStr}</span>
+      </header>
 
-      <div className="display-split">
-        {/* LEFT: Projects */}
-        <div className="display-split-col">
-          <div className="display-split-header">Projects</div>
-          <div className="display-split-list">
-            {activeProjects.length === 0 && (
-              <div className="display-split-item" style={{ color: "#aaa" }}>No active projects</div>
-            )}
-            {activeProjects.map((p) => {
-              const secs = timeByProject[p.name] ?? 0;
-              const tasks = inProgress.filter((t) => t.project === p.name);
-              return (
-                <div key={p.id} style={{ marginBottom: "0.35rem" }}>
-                  <div className="display-split-item">
-                    <span className="display-split-item-dot" style={{ color: "#000" }}>◆</span>
-                    <span className="display-split-item-text" style={{ fontWeight: 600 }}>{p.name}</span>
-                    {secs > 0 && (
-                      <span className="display-split-item-badge">{fmtDur(secs)}</span>
-                    )}
-                  </div>
-                  {tasks.slice(0, 2).map((t) => (
-                    <div key={t.id} className="display-split-item" style={{ paddingLeft: "1.2rem" }}>
-                      <span className="display-split-item-dot" style={{ fontSize: "0.6rem" }}>›</span>
-                      <span className="display-split-item-text" style={{ fontSize: "0.7rem", color: "#444" }}>{t.title}</span>
-                    </div>
-                  ))}
-                </div>
-              );
-            })}
+      <div className="eink-split">
+        <section className="eink-col">
+          <div className="eink-section-head">
+            <span>Active Projects</span>
+            {projects.length > 0 && <span className="eink-section-count">{projects.length}</span>}
           </div>
-        </div>
 
-        {/* RIGHT: GitHub contributions grid */}
-        <div className="display-split-col">
-          <div className="display-split-header">GitHub</div>
-          {weeks.length === 0 ? (
-            <div className="display-split-item" style={{ color: "#aaa" }}>Not available</div>
+          {projState === "auth" ? (
+            <div className="eink-state">Sign in at /access to load projects.</div>
+          ) : projState === "err" ? (
+            <div className="eink-state">Projects unavailable.</div>
+          ) : projects.length === 0 ? (
+            <div className="eink-state">No active projects.</div>
           ) : (
-            <>
-              <div style={{ display: "flex", gap: "1.2rem", marginBottom: "0.5rem", flexShrink: 0 }}>
-                <div>
-                  <div style={{ fontSize: "1.3rem", fontWeight: 200, lineHeight: 1, color: "#000" }}>{total}</div>
-                  <div style={{ fontSize: "0.52rem", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#888" }}>contributions</div>
+            <div className="eink-list">
+              {projects.map((p, i) => (
+                <div key={p.id || p.name || i} className="eink-row">
+                  <span className="eink-row-main">◆ {p.name}</span>
+                  {p.category && <span className="eink-badge">{p.category}</span>}
                 </div>
-                <div>
-                  <div style={{ fontSize: "1.3rem", fontWeight: 200, lineHeight: 1, color: "#000" }}>{streak}</div>
-                  <div style={{ fontSize: "0.52rem", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#888" }}>day streak</div>
-                </div>
+              ))}
+            </div>
+          )}
+
+          {days.length > 0 && (
+            <div className="eink-gh-wrap" style={{ marginTop: "auto" }}>
+              <div className="eink-section-head">
+                <span>GitHub Activity</span>
+                <span className="eink-section-count">{total} total · {streak}d streak</span>
               </div>
-              <div style={{ fontFamily: "monospace", display: "flex", flexDirection: "column", gap: "1px" }}>
-                {rows.map((row, di) => (
-                  <div key={di} style={{ display: "flex", alignItems: "center", gap: "1px" }}>
-                    <span style={{ fontSize: "0.5rem", color: "#bbb", width: "0.7rem", flexShrink: 0, fontFamily: "sans-serif" }}>
-                      {DAY_LABELS[di]}
-                    </span>
-                    {row.map((day, wi) => (
-                      <span
-                        key={wi}
-                        style={{
-                          fontSize: "0.6rem",
-                          display: "inline-block",
-                          width: "0.75em",
-                          textAlign: "center",
-                          color: day ? cellColor(day.contributionCount) : "#eee",
-                        }}
-                        title={day ? `${day.date}: ${day.contributionCount}` : ""}
-                      >
-                        {day ? cell(day.contributionCount) : " "}
-                      </span>
-                    ))}
-                  </div>
+              <div className="eink-gh-grid">
+                {days.map((d, i) => (
+                  <span
+                    key={d?.date || `pad-${i}`}
+                    className={`eink-gh-sq eink-gh-lvl-${d ? level(d.contributionCount) : 0}`}
+                    title={d ? `${d.date}: ${d.contributionCount}` : ""}
+                  />
                 ))}
               </div>
-              <div style={{ fontSize: "0.5rem", color: "#bbb", marginTop: "0.3rem", fontFamily: "monospace", flexShrink: 0 }}>
-                · none &nbsp;░ 1-2 &nbsp;▒ 3-5 &nbsp;▓ 6-9 &nbsp;█ 10+
-              </div>
-            </>
+            </div>
           )}
-        </div>
+        </section>
+
+        <section className="eink-col">
+          <div className="eink-section-head">
+            <span>Open Pull Requests</span>
+            {prs.length > 0 && <span className="eink-section-count">{prs.length}</span>}
+          </div>
+
+          {prState === "auth" ? (
+            <div className="eink-state">Sign in at /access to load GitHub PRs.</div>
+          ) : prState === "err" ? (
+            <div className="eink-state">GitHub PRs unavailable.</div>
+          ) : prs.length === 0 ? (
+            <div className="eink-state">No open PRs.</div>
+          ) : (
+            <div className="eink-list">
+              {prs.map((pr, i) => {
+                const tag = ciTag(pr.ci);
+                return (
+                  <div key={pr.url || `${pr.repo}-${pr.title}-${i}`} className="eink-row">
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="eink-row-main">{pr.title}</div>
+                      {pr.repo && <div className="eink-row-sub">{pr.repo}</div>}
+                    </div>
+                    <span className={`eink-badge${tag.solid ? " eink-badge--solid" : ""}`}>
+                      {tag.text}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
     </>
   );
