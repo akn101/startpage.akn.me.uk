@@ -142,24 +142,27 @@ describe("authenticated behaviour of people and life proxies", () => {
     });
   });
 
-  it("/api/integrations/life handles unconfigured gracefully and validates POST kinds", async () => {
+  it("/api/integrations/life handles unconfigured gracefully, emits no-store, flags rejected slices, and validates POST kinds", async () => {
     mockAuthed = true;
     const { GET, POST } = await load("@/app/api/integrations/life/route");
 
     const getRes = await GET();
     expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("cache-control")).toContain("no-store");
     expect(await getRes.json()).toEqual({ configured: false });
 
     const unconfPost = await POST(
       new Request("http://t/api/integrations/life", { method: "POST", body: JSON.stringify({ kind: "water", water_ml: 250 }) })
     );
     expect(unconfPost.status).toBe(503);
+    expect(unconfPost.headers.get("cache-control")).toContain("no-store");
 
     process.env.LIFE_API_TOKEN = "dummy-test-token";
     const badPost = await POST(
       new Request("http://t/api/integrations/life", { method: "POST", body: JSON.stringify({ kind: "unknown" }) })
     );
     expect(badPost.status).toBe(400);
+    expect(badPost.headers.get("cache-control")).toContain("no-store");
 
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })));
     const okPost = await POST(
@@ -169,7 +172,23 @@ describe("authenticated behaviour of people and life proxies", () => {
       })
     );
     expect(okPost.status).toBe(200);
+    expect(okPost.headers.get("cache-control")).toContain("no-store");
     expect(await okPost.json()).toMatchObject({ ok: true, kind: "pursuit" });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: string) => {
+        if (String(u).includes("/life/pursuits")) return Promise.reject(new Error("timeout"));
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+    const snapRes = await GET();
+    expect(snapRes.status).toBe(200);
+    expect(snapRes.headers.get("cache-control")).toContain("no-store");
+    const snap = await snapRes.json();
+    expect(snap.pursuits).toBeNull();
+    expect(snap.errors?.pursuits).toBe(true);
+    expect(snap.errors?.food).toBe(false);
   });
 });
 

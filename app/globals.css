@@ -2178,6 +2178,37 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 .momentum-input:focus { border-color: rgba(150,120,255,0.4); }
 .momentum-input::placeholder { color: rgba(255,255,255,0.22); }
 .momentum-feedback-ok { font-size: 0.62rem; color: rgba(74,222,128,0.75); }
+.momentum-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.momentum-status-warn {
+  font-size: 0.58rem;
+  color: rgba(251,191,36,0.76);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.momentum-retry-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 999px;
+  color: rgba(255,255,255,0.78);
+  font-family: inherit;
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.42rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+.momentum-retry-btn:hover {
+  background: rgba(255,255,255,0.12);
+  border-color: rgba(255,255,255,0.28);
+}
 
 /* ─── Reminders widget ───────────────────────────────────── */
 .reminders-list { display: flex; flex-direction: column; gap: 0.25rem; }

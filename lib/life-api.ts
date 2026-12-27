@@ -127,10 +127,10 @@ export async function fetchLifeSnapshot() {
     food: unwrapSettled(food),
     activities: unwrapSettled(activities),
     errors: {
-      brief: brief.status === "fulfilled" && !brief.value.ok,
-      pursuits: pursuits.status === "fulfilled" && !pursuits.value.ok,
-      food: food.status === "fulfilled" && !food.value.ok,
-      activities: activities.status === "fulfilled" && !activities.value.ok,
+      brief: brief.status === "rejected" || !brief.value.ok,
+      pursuits: pursuits.status === "rejected" || !pursuits.value.ok,
+      food: food.status === "rejected" || !food.value.ok,
+      activities: activities.status === "rejected" || !activities.value.ok,
     },
     fetchedAt: new Date().toISOString(),
   };
