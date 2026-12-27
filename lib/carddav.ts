@@ -148,19 +148,55 @@ export function unfoldVcardLines(raw: string): string[] {
     .split("\n");
 }
 
+/** Splits a vCard content line on the first colon outside double quotes. */
+export function splitVcardLine(line: string): [string, string] | null {
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ":" && !inQuotes) {
+      return [line.slice(0, i), line.slice(i + 1)];
+    }
+  }
+  return null;
+}
+
+function isValidMonthDay(year: number | null, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  if (year === null) {
+    // Use leap year 2000 so year-omitted --02-29 stays valid while --02-30/--04-31 are rejected
+    const probe = new Date(Date.UTC(2000, month - 1, day));
+    return probe.getUTCMonth() === month - 1 && probe.getUTCDate() === day;
+  }
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
+
 function normaliseBirthday(val: string, omitYear: boolean): string | undefined {
   const v = val.trim();
   if (!v) return undefined;
 
   // --MM-DD or --MMDD (year omitted per RFC 6350)
   const noYear = /^--(\d{2})-?(\d{2})$/.exec(v);
-  if (noYear) return `--${noYear[1]}-${noYear[2]}`;
+  if (noYear) {
+    const month = Number(noYear[1]);
+    const day = Number(noYear[2]);
+    if (!isValidMonthDay(null, month, day)) return undefined;
+    return `--${noYear[1]}-${noYear[2]}`;
+  }
 
   // YYYY-MM-DD or YYYYMMDD (optionally with trailing T... time)
   const full = /^(\d{4})-?(\d{2})-?(\d{2})/.exec(v);
   if (full) {
     const [, y, m, d] = full;
-    if (omitYear || y === "1604") return `--${m}-${d}`;
+    const month = Number(m);
+    const day = Number(d);
+    if (omitYear || y === "1604") {
+      if (!isValidMonthDay(null, month, day)) return undefined;
+      return `--${m}-${d}`;
+    }
+    if (!isValidMonthDay(Number(y), month, day)) return undefined;
     return `${y}-${m}-${d}`;
   }
   return undefined;
@@ -188,11 +224,10 @@ export function parseVcards(raw: string): ContactCard[] {
     }
     if (!current) continue;
 
-    const colon = line.indexOf(":");
-    if (colon === -1) continue;
+    const split = splitVcardLine(line);
+    if (!split) continue;
 
-    const header = line.slice(0, colon);
-    const rawVal = line.slice(colon + 1);
+    const [header, rawVal] = split;
     const semi = header.indexOf(";");
     const rawKey = (semi === -1 ? header : header.slice(0, semi)).toUpperCase();
     const params = (semi === -1 ? "" : header.slice(semi + 1)).toUpperCase();
@@ -303,7 +338,7 @@ export function upcomingBirthdays(
       continue;
     }
 
-    if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+    if (!isValidMonthDay(birthYear, month, day)) continue;
 
     let next = birthdayDateForYear(todayYear, month, day);
     if (next.getTime() < todayUtc.getTime()) {

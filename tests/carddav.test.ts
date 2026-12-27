@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   parseVcards,
+  splitVcardLine,
   toSafeContactSummary,
   upcomingBirthdays,
   resolveCarddavUrl,
@@ -54,6 +55,57 @@ describe("CardDAV vCard parsing", () => {
     const safe = toSafeContactSummary(cards[0]);
     expect(safe).not.toHaveProperty("tels");
     expect(JSON.stringify(safe)).not.toContain("+44 0000 000000");
+  });
+
+  it("splits vCard lines outside quoted parameters and rejects invalid birthday calendar dates", () => {
+    expect(splitVcardLine('NOTE;ALTREP="https://example.test/note":Hello: world')).toEqual([
+      'NOTE;ALTREP="https://example.test/note"',
+      "Hello: world",
+    ]);
+
+    const vcf = [
+      "BEGIN:VCARD",
+      "VERSION:4.0",
+      "UID:quoted",
+      "FN:Quoted Note",
+      'NOTE;ALTREP="https://example.test/n":Keep: colon',
+      "BDAY:2024-02-29",
+      "END:VCARD",
+      "BEGIN:VCARD",
+      "VERSION:4.0",
+      "UID:bad-feb31",
+      "FN:Bad Feb31",
+      "BDAY:2000-02-31",
+      "END:VCARD",
+      "BEGIN:VCARD",
+      "VERSION:4.0",
+      "UID:bad-nonleap",
+      "FN:Bad NonLeap",
+      "BDAY:2026-02-29",
+      "END:VCARD",
+      "BEGIN:VCARD",
+      "VERSION:4.0",
+      "UID:bad-partial",
+      "FN:Bad Partial",
+      "BDAY:--02-30",
+      "END:VCARD",
+      "BEGIN:VCARD",
+      "VERSION:4.0",
+      "UID:ok-partial-leap",
+      "FN:Ok Partial Leap",
+      "BDAY:--02-29",
+      "END:VCARD",
+    ].join("\r\n");
+
+    const cards = parseVcards(vcf);
+    expect(cards.find((c) => c.uid === "quoted")).toMatchObject({
+      note: "Keep: colon",
+      birthday: "2024-02-29",
+    });
+    expect(cards.find((c) => c.uid === "bad-feb31")?.birthday).toBeUndefined();
+    expect(cards.find((c) => c.uid === "bad-nonleap")?.birthday).toBeUndefined();
+    expect(cards.find((c) => c.uid === "bad-partial")?.birthday).toBeUndefined();
+    expect(cards.find((c) => c.uid === "ok-partial-leap")?.birthday).toBe("--02-29");
   });
 });
 

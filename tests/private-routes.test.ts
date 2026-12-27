@@ -3,6 +3,7 @@ import { KEY, OWNER, authed, json } from "./helpers";
 
 let mockAuthed = false;
 vi.mock("@/lib/auth", () => ({
+  NO_STORE: { "Cache-Control": "no-store" },
   requireAuth: async () =>
     mockAuthed ? null : Response.json({ error: "Unauthorized" }, { status: 401 }),
   isAuthenticated: async () => mockAuthed,
@@ -92,35 +93,53 @@ describe("authenticated behaviour of people and life proxies", () => {
     const { GET } = await load("@/app/api/integrations/people/route");
     const unconf = await GET(new Request("http://t/api/integrations/people"));
     expect(unconf.status).toBe(200);
+    expect(unconf.headers.get("cache-control")).toContain("no-store");
     expect(await unconf.json()).toMatchObject({
       birthdays: [],
       contacts: [],
       carddavStatus: "unconfigured",
+      catchupStatus: "unconfigured",
+      friendsStatus: "unconfigured",
       lifeConfigured: false,
     });
 
     process.env.CARDDAV_URL = "https://dav.example.test/addressbooks/u/contacts/";
     process.env.CALDAV_USERNAME = "u";
     process.env.CALDAV_PASSWORD = "p";
+    process.env.LIFE_API_TOKEN = "dummy-life-token";
     const vcard = "BEGIN:VCARD\r\nUID:p1\r\nFN:Sam Example\r\nTEL:+44 1234 567890\r\nBDAY:1998-01-01\r\nEND:VCARD";
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_u: string, init: RequestInit = {}) =>
-        new Response(
+      vi.fn(async (u: string, init: RequestInit = {}) => {
+        if (String(u).includes("/people/catchup")) {
+          return new Response(JSON.stringify({ error: "down" }), { status: 502 });
+        }
+        if (String(u).includes("/friends/locations")) {
+          return new Response(JSON.stringify({ friends: [{ name: "Alex", city: "London" }] }), { status: 200 });
+        }
+        return new Response(
           init.method === "PROPFIND"
             ? `<d:multistatus><d:response><d:href>/addressbooks/u/contacts/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><card:addressbook/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>`
             : `<d:multistatus><d:response><card:address-data>${vcard}</card:address-data></d:response></d:multistatus>`,
           { status: 200 }
-        )
-      )
+        );
+      })
     );
 
     const res = await GET(new Request("http://t/api/integrations/people?days=30"));
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
     const text = await res.text();
     expect(text).not.toContain("+44 1234 567890");
     expect(text).not.toContain('"tels"');
-    expect(JSON.parse(text).contacts[0]).toMatchObject({ uid: "p1", name: "Sam Example" });
+    const parsed = JSON.parse(text);
+    expect(parsed.contacts[0]).toMatchObject({ uid: "p1", name: "Sam Example" });
+    expect(parsed).toMatchObject({
+      carddavStatus: "ok",
+      catchupStatus: "error",
+      friendsStatus: "ok",
+      lifeConfigured: true,
+    });
   });
 
   it("/api/integrations/life handles unconfigured gracefully and validates POST kinds", async () => {
