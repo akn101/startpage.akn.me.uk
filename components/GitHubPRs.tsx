@@ -1,81 +1,227 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import {
+  buildGridRows,
+  contribCell,
+  contribClass,
+  EMPTY_GITHUB_DATA,
+  extractRefNumber,
+  formatRelativeAge,
+  normalizeGithubError,
+  parseGithubData,
+  parseGithubGrid,
+  safeGithubHref,
+  type CIState,
+  type FixState,
+  type GitHubData,
+  type GitHubGridData,
+  type GitHubItem,
+} from "@/lib/github-widget";
 
-type CIState = "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | null;
-
-interface Item { title: string; url: string; repo: string; owner: string; createdAt: string; ci?: CIState }
-interface Repo  { name: string; owner: string; url: string; pushedAt: string; ci?: CIState }
-interface GHData { prs: Item[]; reviews: Item[]; issues: Item[]; repos: Repo[] }
-interface ContribDay  { date: string; contributionCount: number }
-interface ContribWeek { contributionDays: ContribDay[] }
-interface GridData { weeks: ContribWeek[]; totalContributions: number; streak: number }
-
-type FixState = { status: "sending" | "sent" | "error" | "unconfigured"; tip?: string };
-
-function contribCell(n: number): string {
-  if (n === 0) return "·"; if (n <= 2) return "░"; if (n <= 5) return "▒"; if (n <= 9) return "▓"; return "█";
-}
-function contribClass(n: number): string {
-  if (n === 0) return "gh-mini-0"; if (n <= 2) return "gh-mini-1"; if (n <= 5) return "gh-mini-2"; if (n <= 9) return "gh-mini-3"; return "gh-mini-4";
-}
-
-const CI_ICON:  Record<string, string> = { SUCCESS: "✓", FAILURE: "✗", ERROR: "✗", PENDING: "●" };
+const CI_ICON: Record<string, string> = { SUCCESS: "✓", FAILURE: "✗", ERROR: "✗", PENDING: "●" };
 const CI_CLASS: Record<string, string> = { SUCCESS: "ci-pass", FAILURE: "ci-fail", ERROR: "ci-fail", PENDING: "ci-pending" };
-
-function timeAgo(iso: string) {
-  const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
-  if (d === 0) return "today";
-  if (d === 1) return "1d ago";
-  if (d < 30) return `${d}d ago`;
-  return `${Math.floor(d / 30)}mo ago`;
-}
-
-function extractRefNumber(url: string, segment: "pull" | "issues"): number | undefined {
-  const match = new RegExp(`/${segment}/(\\d+)`).exec(url);
-  return match ? Number(match[1]) : undefined;
-}
+const DAY_SHORT = ["S", "M", "T", "W", "T", "F", "S"];
 
 type Tab = "prs" | "reviews" | "issues" | "repos" | "grid";
 
 export default function GitHubWidget() {
   const { authenticated } = useAuth();
-  const [data, setData] = useState<GHData>({ prs: [], reviews: [], issues: [], repos: [] });
-  const [grid, setGrid] = useState<GridData | null>(null);
-  const [tab, setTab]   = useState<Tab>("repos");
+  const [data, setData] = useState<GitHubData>(EMPTY_GITHUB_DATA);
+  const [grid, setGrid] = useState<GitHubGridData | null>(null);
+  const [tab, setTab] = useState<Tab>("repos");
   const [loading, setLoading] = useState(true);
-  const [error, setError]     = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [gridLoading, setGridLoading] = useState(false);
+  const [gridError, setGridError] = useState<string | null>(null);
   const [fixStates, setFixStates] = useState<Record<string, FixState>>({});
 
-  const load = () => {
-    fetch("/api/integrations/github")
-      .then((r) => r.json())
-      .then((d) => { setData({ prs: d.prs ?? [], reviews: d.reviews ?? [], issues: d.issues ?? [], repos: d.repos ?? [] }); setLoading(false); })
-      .catch(() => { setError(true); setLoading(false); });
-  };
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const gridSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const gridAbortRef = useRef<AbortController | null>(null);
+  const hasLoadedRef = useRef(false);
+  const gridAttemptedRef = useRef(false);
+  const tabRef = useRef<Tab>(tab);
+  const fixBusyRef = useRef<Set<string>>(new Set());
+
+  hasLoadedRef.current = hasLoaded;
+  tabRef.current = tab;
 
   useEffect(() => {
-    load();
-    window.addEventListener("refreshData", load);
-    return () => window.removeEventListener("refreshData", load);
-  }, []); // eslint-disable-line
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadAbortRef.current?.abort();
+      gridAbortRef.current?.abort();
+    };
+  }, []);
 
-  useEffect(() => {
-    if (tab !== "grid" || grid || gridLoading) return;
+  const loadMain = useCallback(async () => {
+    if (!authenticated) return;
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
+
+    try {
+      const res = await fetch("/api/integrations/github", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+
+      const body = await res.json().catch(() => null);
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+
+      if (res.status === 401 || res.status === 423) {
+        hasLoadedRef.current = false;
+        setHasLoaded(false);
+        setData(EMPTY_GITHUB_DATA);
+        setError(normalizeGithubError(res.status, body));
+        setLoading(false);
+        return;
+      }
+
+      if (!res.ok) {
+        setError(
+          hasLoadedRef.current
+            ? "Could not refresh — showing last loaded data"
+            : normalizeGithubError(res.status, body, "Could not load")
+        );
+        setLoading(false);
+        return;
+      }
+
+      const parsed = parseGithubData(body);
+      if (!parsed) {
+        setError(
+          hasLoadedRef.current
+            ? "Could not refresh — showing last loaded data"
+            : "Could not load"
+        );
+        setLoading(false);
+        return;
+      }
+
+      hasLoadedRef.current = true;
+      setHasLoaded(true);
+      setData(parsed);
+      setError(null);
+      setLoading(false);
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      setError(
+        hasLoadedRef.current
+          ? "Could not refresh — showing last loaded data"
+          : "Could not load"
+      );
+      setLoading(false);
+    }
+  }, [authenticated]);
+
+  const loadGrid = useCallback(async () => {
+    if (!authenticated) return;
+    gridAttemptedRef.current = true;
+    gridAbortRef.current?.abort();
+    const controller = new AbortController();
+    gridAbortRef.current = controller;
+    const seq = ++gridSeqRef.current;
     setGridLoading(true);
-    fetch("/api/display/github-grid")
-      .then((r) => r.json())
-      .then((d) => { setGrid(d); setGridLoading(false); })
-      .catch(() => setGridLoading(false));
-  }, [tab, grid, gridLoading]);
+
+    try {
+      const res = await fetch("/api/display/github-grid", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!mountedRef.current || seq !== gridSeqRef.current) return;
+
+      const body = await res.json().catch(() => null);
+      if (!mountedRef.current || seq !== gridSeqRef.current) return;
+
+      if (res.status === 401 || res.status === 423) {
+        setGrid(null);
+        setGridError(normalizeGithubError(res.status, body));
+        setGridLoading(false);
+        return;
+      }
+
+      if (!res.ok) {
+        setGridError(normalizeGithubError(res.status, body, "Not available"));
+        setGridLoading(false);
+        return;
+      }
+
+      const parsed = parseGithubGrid(body);
+      if (!parsed) {
+        setGridError("Not available");
+        setGridLoading(false);
+        return;
+      }
+
+      setGrid(parsed);
+      setGridError(null);
+      setGridLoading(false);
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      if (!mountedRef.current || seq !== gridSeqRef.current) return;
+      setGridError("Not available");
+      setGridLoading(false);
+    }
+  }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated) {
+      loadAbortRef.current?.abort();
+      gridAbortRef.current?.abort();
+      loadSeqRef.current += 1;
+      gridSeqRef.current += 1;
+      hasLoadedRef.current = false;
+      gridAttemptedRef.current = false;
+      fixBusyRef.current.clear();
+      setHasLoaded(false);
+      setData(EMPTY_GITHUB_DATA);
+      setGrid(null);
+      setError(null);
+      setGridError(null);
+      setGridLoading(false);
+      setFixStates({});
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    void loadMain();
+
+    const onRefresh = () => {
+      void loadMain();
+      if (gridAttemptedRef.current || tabRef.current === "grid") {
+        void loadGrid();
+      }
+    };
+    window.addEventListener("refreshData", onRefresh);
+    return () => {
+      window.removeEventListener("refreshData", onRefresh);
+    };
+  }, [authenticated, loadMain, loadGrid]);
+
+  useEffect(() => {
+    if (!authenticated || tab !== "grid" || gridAttemptedRef.current) return;
+    void loadGrid();
+  }, [authenticated, tab, loadGrid]);
 
   const dispatchFix = async (
     key: string,
     payload: { repo: string; title: string; url: string; pr?: number; issue?: number; kind: string }
   ) => {
+    if (fixBusyRef.current.has(key)) return;
+    fixBusyRef.current.add(key);
     setFixStates((prev) => ({ ...prev, [key]: { status: "sending" } }));
+
     try {
       const res = await fetch("/api/integrations/github-autofix", {
         method: "POST",
@@ -83,6 +229,8 @@ export default function GitHubWidget() {
         body: JSON.stringify(payload),
       });
       const body = (await res.json().catch(() => ({}))) as { configured?: boolean; error?: string };
+      if (!mountedRef.current) return;
+
       if (res.status === 503 && body.configured === false) {
         setFixStates((prev) => ({
           ...prev,
@@ -99,7 +247,10 @@ export default function GitHubWidget() {
       }
       setFixStates((prev) => ({ ...prev, [key]: { status: "sent", tip: "Dispatched to Aria" } }));
     } catch {
+      if (!mountedRef.current) return;
       setFixStates((prev) => ({ ...prev, [key]: { status: "error", tip: "Network error" } }));
+    } finally {
+      fixBusyRef.current.delete(key);
     }
   };
 
@@ -126,8 +277,9 @@ export default function GitHubWidget() {
         type="button"
         className={cls}
         disabled={state?.status === "sending" || state?.status === "sent"}
+        aria-label={`${label === "Fix" ? "Fix failing CI" : label} for ${payload.repo}`}
         title={state?.tip ?? "Ask Aria to diagnose & fix failing CI"}
-        onClick={() => dispatchFix(key, payload)}
+        onClick={() => void dispatchFix(key, payload)}
       >
         {label}
       </button>
@@ -142,21 +294,17 @@ export default function GitHubWidget() {
     { key: "grid",    label: "Grid",   count: null },
   ];
 
-  const listItems = (tab === "repos" || tab === "grid") ? null : data[tab];
+  const listItems: GitHubItem[] | null = tab === "repos" || tab === "grid" ? null : data[tab];
   const EMPTY: Record<Tab, string> = {
-    prs: "no open PRs", reviews: "no reviews requested",
-    issues: "no assigned issues", repos: "no recent activity", grid: "",
+    prs: "no open PRs",
+    reviews: "no reviews requested",
+    issues: "no assigned issues",
+    repos: "no recent activity",
+    grid: "",
   };
 
-  const gridRows: (ContribDay | null)[][] = Array.from({ length: 7 }, () => []);
-  if (grid?.weeks) {
-    for (const week of grid.weeks) {
-      for (let d = 0; d < 7; d++) {
-        gridRows[d].push(week.contributionDays[d] ?? null);
-      }
-    }
-  }
-  const DAY_SHORT = ["S", "M", "T", "W", "T", "F", "S"];
+  const gridRows = buildGridRows(grid);
+  const showHardError = !loading && error !== null && !hasLoaded;
 
   return (
     <div className="feed-widget glass-sm gh-widget">
@@ -179,32 +327,50 @@ export default function GitHubWidget() {
       </div>
 
       <div className="feed-scroll gh-list">
-        {loading && <div className="feed-empty">loading…</div>}
-        {!loading && error && <div className="feed-error">could not load</div>}
+        {!authenticated && <div className="feed-empty">sign in to view GitHub</div>}
 
-        {!loading && !error && tab !== "repos" && tab !== "grid" && (listItems as Item[]).length === 0 && (
+        {authenticated && loading && tab !== "grid" && <div className="feed-empty">loading…</div>}
+        {authenticated && showHardError && tab !== "grid" && <div className="feed-error">{error}</div>}
+        {authenticated && !loading && error && hasLoaded && tab !== "grid" && (
+          <div className="feed-error">{error}</div>
+        )}
+
+        {authenticated && !loading && !showHardError && listItems && listItems.length === 0 && (
           <div className="feed-empty">{EMPTY[tab]}</div>
         )}
 
-        {!loading && !error && tab !== "repos" && tab !== "grid" && (listItems as Item[]).map((item) => {
+        {authenticated && !loading && !showHardError && listItems && listItems.map((item) => {
           const fullRepo = `${item.owner}/${item.repo}`;
+          const safeUrl = safeGithubHref(item.url);
           const pr = extractRefNumber(item.url, "pull");
           const issue = extractRefNumber(item.url, "issues");
+          const age = formatRelativeAge(item.createdAt);
+          const meta = age ? `${fullRepo} · ${age}` : fullRepo;
+          const bodyContent = (
+            <>
+              {item.ci != null && (
+                <span className={`ci-dot ${CI_CLASS[item.ci] ?? ""}`} title={item.ci}>{CI_ICON[item.ci]}</span>
+              )}
+              <span className="gh-item-body">
+                <span className="feed-item-title">{item.title}</span>
+                <span className="feed-item-meta">{meta}</span>
+              </span>
+            </>
+          );
+
           return (
             <div key={item.url} className="feed-item gh-item">
-              <a href={item.url} target="_blank" rel="noopener noreferrer" className="gh-item-link">
-                {item.ci != null && (
-                  <span className={`ci-dot ${CI_CLASS[item.ci] ?? ""}`} title={item.ci}>{CI_ICON[item.ci]}</span>
-                )}
-                <span className="gh-item-body">
-                  <span className="feed-item-title">{item.title}</span>
-                  <span className="feed-item-meta">{fullRepo} · {timeAgo(item.createdAt)}</span>
-                </span>
-              </a>
-              {renderFixButton(item.url, item.ci, {
+              {safeUrl ? (
+                <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="gh-item-link">
+                  {bodyContent}
+                </a>
+              ) : (
+                <div className="gh-item-link">{bodyContent}</div>
+              )}
+              {safeUrl && renderFixButton(item.url, item.ci, {
                 repo: fullRepo,
                 title: item.title,
-                url: item.url,
+                url: safeUrl,
                 ...(pr !== undefined ? { pr } : {}),
                 ...(issue !== undefined ? { issue } : {}),
                 kind: tab,
@@ -213,10 +379,23 @@ export default function GitHubWidget() {
           );
         })}
 
-        {tab === "grid" && (
+        {authenticated && tab === "grid" && (
           <div className="gh-grid-wrap">
-            {gridLoading && <div className="feed-empty">loading…</div>}
-            {!gridLoading && grid && (
+            {gridLoading && !grid && <div className="feed-empty">loading…</div>}
+            {gridError && (
+              <div className="feed-error">
+                {gridError}{" "}
+                <button
+                  type="button"
+                  className="gh-fix-btn"
+                  disabled={gridLoading}
+                  onClick={() => void loadGrid()}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {grid && (
               <>
                 <div className="gh-grid-stats">
                   <span>{grid.totalContributions} contributions</span>
@@ -228,7 +407,11 @@ export default function GitHubWidget() {
                       <span className="gh-grid-day-label">{DAY_SHORT[di]}</span>
                       {row.map((day, wi) =>
                         day ? (
-                          <span key={wi} className={`gh-mini-cell ${contribClass(day.contributionCount)}`} title={`${day.date}: ${day.contributionCount}`}>
+                          <span
+                            key={wi}
+                            className={`gh-mini-cell ${contribClass(day.contributionCount)}`}
+                            title={`${day.date}: ${day.contributionCount}`}
+                          >
                             {contribCell(day.contributionCount)}
                           </span>
                         ) : (
@@ -241,34 +424,46 @@ export default function GitHubWidget() {
                 <div className="gh-grid-legend">· none &nbsp;░ 1-2 &nbsp;▒ 3-5 &nbsp;▓ 6-9 &nbsp;█ 10+</div>
               </>
             )}
-            {!gridLoading && !grid && <div className="feed-empty">not available</div>}
+            {!gridLoading && !grid && !gridError && <div className="feed-empty">not available</div>}
           </div>
         )}
 
-        {!loading && !error && tab === "repos" && data.repos.length === 0 && (
+        {authenticated && !loading && !showHardError && tab === "repos" && data.repos.length === 0 && (
           <div className="feed-empty">{EMPTY.repos}</div>
         )}
-        {!loading && !error && tab === "repos" && data.repos.map((repo) => {
+        {authenticated && !loading && !showHardError && tab === "repos" && data.repos.map((repo) => {
           const fullRepo = `${repo.owner}/${repo.name}`;
+          const safeUrl = safeGithubHref(repo.url);
+          const age = formatRelativeAge(repo.pushedAt);
+          const bodyContent = (
+            <>
+              <span className={`ci-badge${repo.ci ? ` ci-badge-${repo.ci.toLowerCase()}` : " ci-badge-none"}`}>
+                {repo.ci ? CI_ICON[repo.ci] : "·"}
+              </span>
+              <span className="gh-item-body">
+                <span className="feed-item-title">
+                  <span className="gh-repo-owner">{repo.owner}</span>
+                  <span className="gh-repo-sep">/</span>
+                  <span className="gh-repo-name">{repo.name}</span>
+                </span>
+                {age && <span className="feed-item-meta">{age}</span>}
+              </span>
+            </>
+          );
+
           return (
             <div key={repo.url} className="feed-item gh-item">
-              <a href={repo.url} target="_blank" rel="noopener noreferrer" className="gh-item-link">
-                <span className={`ci-badge${repo.ci ? ` ci-badge-${repo.ci.toLowerCase()}` : " ci-badge-none"}`}>
-                  {repo.ci ? CI_ICON[repo.ci] : "·"}
-                </span>
-                <span className="gh-item-body">
-                  <span className="feed-item-title">
-                    <span className="gh-repo-owner">{repo.owner}</span>
-                    <span className="gh-repo-sep">/</span>
-                    <span className="gh-repo-name">{repo.name}</span>
-                  </span>
-                  <span className="feed-item-meta">{timeAgo(repo.pushedAt)}</span>
-                </span>
-              </a>
-              {renderFixButton(repo.url, repo.ci, {
+              {safeUrl ? (
+                <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="gh-item-link">
+                  {bodyContent}
+                </a>
+              ) : (
+                <div className="gh-item-link">{bodyContent}</div>
+              )}
+              {safeUrl && renderFixButton(repo.url, repo.ci, {
                 repo: fullRepo,
                 title: `CI failing on ${fullRepo}`,
-                url: repo.url,
+                url: safeUrl,
                 kind: "repo",
               })}
             </div>
