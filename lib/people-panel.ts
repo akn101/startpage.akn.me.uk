@@ -25,9 +25,9 @@ export interface PeoplePayload {
   catchups: unknown;
   friends: unknown;
   carddavStatus: PeopleSourceStatus;
+  catchupStatus?: PeopleSourceStatus;
+  friendsStatus?: PeopleSourceStatus;
   lifeConfigured: boolean;
-  lifeCatchupStatus?: PeopleSourceStatus;
-  lifeFriendsStatus?: PeopleSourceStatus;
   fetchedAt?: string;
 }
 
@@ -212,8 +212,8 @@ export function getPeopleWarning(data: PeoplePayload | null): string | null {
   if (!data) return null;
   const issues: string[] = [];
   if (data.carddavStatus === "error") issues.push("CardDAV");
-  if (data.lifeCatchupStatus === "error") issues.push("catch-ups");
-  if (data.lifeFriendsStatus === "error") issues.push("nearby friends");
+  if (data.catchupStatus === "error") issues.push("catch-ups");
+  if (data.friendsStatus === "error") issues.push("nearby friends");
   if (issues.length === 0) return null;
   if (issues.length === 1 && issues[0] === "CardDAV") {
     return "CardDAV unavailable — showing Life contacts";
