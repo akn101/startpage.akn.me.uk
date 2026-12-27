@@ -37,9 +37,9 @@ function mkPayload(overrides: Partial<PeoplePayload> = {}): PeoplePayload {
       ],
     },
     carddavStatus: "ok",
+    catchupStatus: "ok",
+    friendsStatus: "ok",
     lifeConfigured: true,
-    lifeCatchupStatus: "ok",
-    lifeFriendsStatus: "ok",
     ...overrides,
   };
 }
@@ -122,10 +122,10 @@ describe("people-panel helpers", () => {
       "CardDAV unavailable — showing Life contacts"
     );
     expect(
-      getPeopleWarning(mkPayload({ lifeCatchupStatus: "error", lifeFriendsStatus: "error" }))
+      getPeopleWarning(mkPayload({ catchupStatus: "error", friendsStatus: "error" }))
     ).toBe("Unavailable: catch-ups, nearby friends");
     expect(
-      getPeopleWarning(mkPayload({ carddavStatus: "unconfigured", lifeCatchupStatus: "unconfigured", lifeFriendsStatus: "unconfigured" }))
+      getPeopleWarning(mkPayload({ carddavStatus: "unconfigured", catchupStatus: "unconfigured", friendsStatus: "unconfigured" }))
     ).toBeNull();
   });
 
@@ -152,9 +152,9 @@ describe("people-panel helpers", () => {
     const body = await res.json();
     expect(body).toMatchObject({
       carddavStatus: "ok",
+      catchupStatus: "error",
+      friendsStatus: "ok",
       lifeConfigured: true,
-      lifeCatchupStatus: "error",
-      lifeFriendsStatus: "ok",
       catchups: null,
       friends: { friends: [] },
     });
