@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { signSession, SESSION_COOKIE, TTL_SECONDS } from "@/lib/session";
 import { isTvUserAgent } from "@/lib/lock";
@@ -28,7 +29,13 @@ export async function POST(req: NextRequest) {
   let code: unknown;
   try { ({ code } = await req.json()); } catch { code = undefined; }
 
-  if (!code || code !== process.env.STARTPAGE_ACCESS_CODE) {
+  const expected = process.env.STARTPAGE_ACCESS_CODE;
+  if (!expected || typeof code !== "string" || !code) {
+    return NextResponse.json({ error: "Invalid access code" }, { status: 401 });
+  }
+  const a = createHash("sha256").update(code).digest();
+  const b = createHash("sha256").update(expected).digest();
+  if (!timingSafeEqual(a, b)) {
     return NextResponse.json({ error: "Invalid access code" }, { status: 401 });
   }
 
