@@ -12,6 +12,11 @@ interface MacMusicState {
   title?: string;
   artist?: string;
 }
+interface MusicApiFallback {
+  subsonic?: {
+    nowPlaying?: Array<{ title?: string; artist?: string | null }>;
+  };
+}
 
 function weatherLabel(code: number): string {
   if (code === 0) return "Clear";
@@ -96,7 +101,12 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
           const raw = await cal.value.json().catch(() => null);
           const events: CalEvent[] = Array.isArray(raw) ? raw : (raw?.events ?? []);
           setCalState("ok");
-          setNextEvent(events[0] ?? null);
+          const nowMs = Date.now();
+          const upcoming =
+            events.find((e) => e.allDay || Date.parse(e.end || e.start) >= nowMs) ??
+            events[0] ??
+            null;
+          setNextEvent(upcoming);
         }
       } else {
         setCalState("err");
@@ -109,14 +119,32 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
         setNextAlarm(enabled[0] ?? null);
       }
 
+      let playingLabel: string | null = null;
       if (music.status === "fulfilled" && music.value.ok) {
         const m = (await music.value.json().catch(() => null)) as MacMusicState | null;
         const title = m?.track?.title ?? m?.title;
         const artist = m?.track?.artist ?? m?.artist;
-        setNowPlaying(m?.playing && title ? (artist ? `${title} — ${artist}` : title) : null);
-      } else {
-        setNowPlaying(null);
+        if (m?.playing && title) {
+          playingLabel = artist ? `${title} — ${artist}` : title;
+        }
       }
+
+      if (!playingLabel) {
+        try {
+          const fallbackRes = await fetch("/api/integrations/music", { cache: "no-store" });
+          if (fallbackRes.ok) {
+            const fm = (await fallbackRes.json().catch(() => null)) as MusicApiFallback | null;
+            const np = fm?.subsonic?.nowPlaying?.[0];
+            if (np?.title) {
+              playingLabel = np.artist ? `${np.title} — ${np.artist}` : np.title;
+            }
+          }
+        } catch {
+          // Ignore fallback errors
+        }
+      }
+
+      setNowPlaying(playingLabel);
 
       setUpdated(new Date());
     };
