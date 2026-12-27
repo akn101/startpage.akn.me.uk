@@ -8,6 +8,7 @@ interface BriefResponse {
   summary?: string;
   title?: string;
   highlights?: string[];
+  at?: string;
   generatedAt?: string;
 }
 
@@ -20,6 +21,38 @@ interface LifeSnapshot {
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function asArray(v: unknown, ...keys: string[]): Record<string, unknown>[] {
+  if (Array.isArray(v)) return v.filter((x): x is Record<string, unknown> => !!asRecord(x));
+  const rec = asRecord(v);
+  if (!rec) return [];
+  for (const k of keys) {
+    const candidate = rec[k];
+    if (Array.isArray(candidate)) {
+      return candidate.filter((x): x is Record<string, unknown> => !!asRecord(x));
+    }
+  }
+  return [];
+}
+
+function isTodayUtcOrLocal(ts: unknown): boolean {
+  if (typeof ts !== "string") return false;
+  const today = new Date().toISOString().slice(0, 10);
+  const localToday = new Date().toLocaleDateString("en-CA");
+  return ts.startsWith(today) || ts.startsWith(localToday);
+}
+
+function isThisWeek(ts: unknown): boolean {
+  if (typeof ts !== "string") return false;
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return false;
+  const diff = Date.now() - d.getTime();
+  return diff >= -86_400_000 && diff <= 7 * 86_400_000;
+}
+
+function sumField(items: Record<string, unknown>[], field: string): number {
+  return items.reduce((acc, it) => acc + (typeof it[field] === "number" ? (it[field] as number) : 0), 0);
 }
 
 function numFrom(obj: Record<string, unknown> | null, ...paths: string[]): number | null {
@@ -93,9 +126,13 @@ export default function BriefHealthPanel() {
   }, []);
 
   const briefText = brief?.text || brief?.brief || brief?.summary || "";
+  const briefTime = brief?.at || brief?.generatedAt;
   const lifeBrief = asRecord(life?.brief);
   const foodRec = asRecord(life?.food);
   const pursuitsRec = asRecord(life?.pursuits);
+  const foodEntries = asArray(life?.food, "entries", "items", "food", "logs");
+  const pursuitEntries = asArray(life?.pursuits, "entries", "items", "pursuits", "sessions", "logs");
+  const todayFood = foodEntries.filter((f) => isTodayUtcOrLocal(f.date ?? f.logged_at ?? f.created_at ?? f.timestamp));
 
   const sleepHours =
     numFrom(lifeBrief, "health.sleep_hours", "sleep.hours", "sleep_hours") ??
@@ -104,10 +141,22 @@ export default function BriefHealthPanel() {
       return mins !== null ? Math.round((mins / 60) * 10) / 10 : null;
     })();
   const steps = numFrom(lifeBrief, "health.steps", "steps", "activity.steps");
-  const waterMl = numFrom(foodRec, "today.water_ml", "totals.water_ml", "water_today_ml");
-  const kcal = numFrom(foodRec, "today.calories", "totals.calories", "calories_today");
-  const pursuitsToday = numFrom(pursuitsRec, "today_count", "summary.today_count");
-  const pursuitsWeek = numFrom(pursuitsRec, "week_count", "summary.week_count");
+  const waterMl =
+    numFrom(foodRec, "today.water_ml", "totals.water_ml", "water_today_ml") ??
+    (todayFood.length > 0 ? Math.round(sumField(todayFood, "water_ml")) : null);
+  const kcal =
+    numFrom(foodRec, "today.calories", "totals.calories", "calories_today") ??
+    (todayFood.length > 0 ? Math.round(sumField(todayFood, "calories")) : null);
+  const pursuitsToday =
+    numFrom(pursuitsRec, "today_count", "summary.today_count") ??
+    (pursuitEntries.length > 0
+      ? pursuitEntries.filter((p) => isTodayUtcOrLocal(p.date ?? p.logged_at ?? p.created_at ?? p.started_at)).length
+      : null);
+  const pursuitsWeek =
+    numFrom(pursuitsRec, "week_count", "summary.week_count") ??
+    (pursuitEntries.length > 0
+      ? pursuitEntries.filter((p) => isThisWeek(p.date ?? p.logged_at ?? p.created_at ?? p.started_at)).length
+      : null);
 
   const updStr = updated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
@@ -122,9 +171,9 @@ export default function BriefHealthPanel() {
         <section className="eink-col">
           <div className="eink-section-head">
             <span>Daily Brief</span>
-            {brief?.generatedAt && (
+            {briefTime && (
               <span className="eink-section-count">
-                {new Date(brief.generatedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+                {new Date(briefTime).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
               </span>
             )}
           </div>

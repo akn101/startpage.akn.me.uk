@@ -68,14 +68,14 @@
 
 .display-close-btn {
   position: absolute;
-  top: 0.65rem;
-  right: 0.75rem;
+  top: 0.45rem;
+  right: 0.65rem;
   z-index: 201;
   width: 2rem;
   height: 2rem;
-  border: 1.5px solid var(--eink-bg);
-  background: var(--eink-ink);
-  color: var(--eink-bg);
+  border: 1.5px solid #f6f5f0;
+  background: #111111;
+  color: #f6f5f0;
   font-size: 1.05rem;
   font-weight: 600;
   line-height: 1;
@@ -84,6 +84,18 @@
   align-items: center;
   justify-content: center;
   border-radius: 2px;
+}
+
+.display-overlay .eink-header {
+  padding-right: 3.25rem;
+}
+
+.eink-tab:focus-visible,
+.eink-ctrl:focus-visible,
+.eink-btn:focus-visible,
+.display-close-btn:focus-visible {
+  outline: 2px solid var(--eink-ink, #111111);
+  outline-offset: 2px;
 }
 
 /* ── Header Bar ───────────────────────────────────────────── */

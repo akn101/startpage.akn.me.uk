@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import GlancePanel from "./panels/GlancePanel";
 import BriefHealthPanel from "./panels/BriefHealthPanel";
@@ -63,11 +63,39 @@ interface Props {
 }
 
 export default function DisplayShell({ inline = false }: Props) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [visible, setVisible] = useState(!inline);
+  const [visited, setVisited] = useState<Set<number>>(() => new Set([0]));
   const [paper, setPaper] = useState<PaperMode>("paper");
   const [showSeconds, setShowSeconds] = useState(false);
   const [globalOverride, setGlobalOverride] = useState(0);
+
+  useEffect(() => {
+    if (!inline) {
+      setVisible(true);
+      return;
+    }
+    const el = rootRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        const isVis = entries.some((entry) => entry.isIntersecting);
+        setVisible(isVis);
+      },
+      { threshold: 0.05 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [inline]);
+
+  useEffect(() => {
+    setVisited((prev) => (prev.has(current) ? prev : new Set(prev).add(current)));
+  }, [current]);
 
   useEffect(() => {
     try {
@@ -107,12 +135,13 @@ export default function DisplayShell({ inline = false }: Props) {
   }, []);
 
   useEffect(() => {
-    if (paused) return;
+    if (!visible || paused) return;
     const id = setTimeout(advance, durationForPanel(current));
     return () => clearTimeout(id);
-  }, [current, paused, advance, durationForPanel]);
+  }, [current, visible, paused, advance, durationForPanel]);
 
   useEffect(() => {
+    if (inline) return;
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -130,10 +159,11 @@ export default function DisplayShell({ inline = false }: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [inline]);
 
   return (
     <div
+      ref={rootRef}
       className={inline ? "display-root-inline" : "display-root"}
       data-paper={paper}
     >
@@ -144,7 +174,7 @@ export default function DisplayShell({ inline = false }: Props) {
             className="display-panel-slot"
             style={{ display: i === current ? "flex" : "none" }}
           >
-            {p.render({ showSeconds })}
+            {visible && visited.has(i) ? p.render({ showSeconds }) : null}
           </div>
         ))}
       </div>
