@@ -2340,6 +2340,49 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
   gap: 0.5rem;
 }
 .momentum-inline-water { margin-left: 0; flex-shrink: 0; }
+.people-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  overflow: hidden;
+}
+.people-search-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.people-search-input {
+  width: 100%;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 7px;
+  color: rgba(255,255,255,0.84);
+  font-family: inherit;
+  font-size: 0.64rem;
+  padding: 0.28rem 1.35rem 0.28rem 0.5rem;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+.people-search-input:focus {
+  border-color: rgba(150,120,255,0.4);
+  background: rgba(255,255,255,0.06);
+}
+.people-search-input::placeholder { color: rgba(255,255,255,0.24); }
+.people-search-clear {
+  position: absolute;
+  right: 0.35rem;
+  background: none;
+  border: none;
+  color: rgba(255,255,255,0.4);
+  font-size: 0.78rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.1rem 0.2rem;
+}
+.people-search-clear:hover { color: rgba(255,255,255,0.85); }
 .people-body {
   display: flex;
   flex-direction: column;
@@ -2372,6 +2415,59 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 }
 .people-age { color: rgba(255,255,255,0.38); font-size: 0.62rem; }
 .people-meta { color: rgba(255,255,255,0.42); font-size: 0.6rem; flex-shrink: 0; }
+.people-meta-note,
+.people-contact-sub {
+  max-width: 52%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+.people-meta-trunc {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 52%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.people-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.people-search {
+  width: 100%;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.09);
+  border-radius: 7px;
+  color: rgba(255,255,255,0.86);
+  font-family: inherit;
+  font-size: 0.66rem;
+  padding: 0.28rem 1.45rem 0.28rem 0.5rem;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+.people-search:focus {
+  border-color: rgba(150,120,255,0.4);
+  background: rgba(255,255,255,0.06);
+}
+.people-search::placeholder { color: rgba(255,255,255,0.28); }
+.people-search::-webkit-search-cancel-button { display: none; }
+.people-search-clear {
+  position: absolute;
+  right: 0.3rem;
+  background: none;
+  border: none;
+  color: rgba(255,255,255,0.42);
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.1rem 0.2rem;
+}
+.people-search-clear:hover { color: rgba(255,255,255,0.82); }
 
 /* ─── Unified Brief + Weather/Music Top Strip ────────────── */
 .ub-card {

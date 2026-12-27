@@ -1,9 +1,22 @@
-import { requireAuth } from "@/lib/auth";
+import { NextResponse } from "next/server";
+import { NO_STORE, requireAuth } from "@/lib/auth";
 import { fetchContactsPayload, toSafeContactSummary, upcomingBirthdays } from "@/lib/carddav";
-import { fetchLifeCatchup, fetchLifeFriendsLocations, isLifeConfigured } from "@/lib/life-api";
+import { fetchLifeCatchup, fetchLifeFriendsLocations, isLifeConfigured, type LifeResult } from "@/lib/life-api";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+type SourceStatus = "ok" | "unconfigured" | "error";
+
+function resolveLifeStatus(
+  settled: PromiseSettledResult<LifeResult>,
+  lifeConfigured: boolean
+): SourceStatus {
+  if (!lifeConfigured) return "unconfigured";
+  if (settled.status !== "fulfilled") return "error";
+  if (!settled.value.configured) return "unconfigured";
+  return settled.value.ok ? "ok" : "error";
+}
 
 export async function GET(req: Request) {
   const denied = await requireAuth();
@@ -13,6 +26,7 @@ export async function GET(req: Request) {
   const rawDays = Number(params.get("days") ?? 30);
   const days = Number.isFinite(rawDays) ? Math.min(Math.max(Math.floor(rawDays), 1), 365) : 30;
   const q = (params.get("q") ?? "").trim().toLowerCase();
+  const lifeConfigured = isLifeConfigured();
 
   const [contactsRes, catchupRes, friendsRes] = await Promise.allSettled([
     fetchContactsPayload(),
@@ -44,13 +58,18 @@ export async function GET(req: Request) {
   const friends =
     friendsRes.status === "fulfilled" && friendsRes.value.ok ? friendsRes.value.data ?? null : null;
 
-  return Response.json({
-    birthdays,
-    contacts,
-    catchups,
-    friends,
-    carddavStatus: cardData.status,
-    lifeConfigured: isLifeConfigured(),
-    fetchedAt: new Date().toISOString(),
-  });
+  return NextResponse.json(
+    {
+      birthdays,
+      contacts,
+      catchups,
+      friends,
+      carddavStatus: cardData.status,
+      catchupStatus: resolveLifeStatus(catchupRes, lifeConfigured),
+      friendsStatus: resolveLifeStatus(friendsRes, lifeConfigured),
+      lifeConfigured,
+      fetchedAt: new Date().toISOString(),
+    },
+    { headers: NO_STORE }
+  );
 }
