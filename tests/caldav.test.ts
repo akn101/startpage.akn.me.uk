@@ -121,4 +121,23 @@ describe("calendar discovery and exclusion", () => {
     const events = body.events as { summary: string; calendar: string }[];
     expect(events.map((e) => [e.summary, e.calendar])).toEqual([["Dentist", "Home"]]);
   });
+  it("fetchCalendarPayload rejects cross-origin and encoded traversal PROPFIND hrefs", async () => {
+    vi.stubEnv("CALDAV_URL", "https://caldav.example.com/123/calendars/");
+    vi.stubEnv("CALDAV_USERNAME", "u");
+    vi.stubEnv("CALDAV_PASSWORD", "p");
+    const maliciousXml = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:response><d:href>https://evil.example.net/steal/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Evil</d:displayname></d:prop></d:propstat></d:response>
+<d:response><d:href>/123/calendars/%2e%2e/secret/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Traversal</d:displayname></d:prop></d:propstat></d:response>
+<d:response><d:href>/123/calendars/home/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Home</d:displayname></d:prop></d:propstat></d:response>
+</d:multistatus>`;
+    const reported: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (u: string, init: { method: string }) => {
+      if (init.method === "PROPFIND") return new Response(maliciousXml, { status: 207 });
+      reported.push(u);
+      return new Response(`<d:multistatus xmlns:d="DAV:"></d:multistatus>`, { status: 207 });
+    }));
+    const { status } = await fetchCalendarPayload();
+    expect(status).toBe(200);
+    expect(reported).toEqual(["https://caldav.example.com/123/calendars/home/"]);
+  });
 });

@@ -264,7 +264,12 @@ async function discoverCalendars(): Promise<CalendarCollection[]> {
   if (!res.ok) return [];
   const xml = await res.text();
   const basePath = new URL(normalizeCollectionUrl(cfg().url)).pathname;
-  return parseCalendarCollections(xml, basePath);
+  return parseCalendarCollections(xml, basePath)
+    .map((c) => {
+      const resolved = resolveCaldavHref(c.path);
+      return resolved ? { ...c, path: resolved } : null;
+    })
+    .filter((c): c is CalendarCollection => c !== null);
 }
 
 // ── Fetch events from a single calendar via REPORT ─────────────────────────
