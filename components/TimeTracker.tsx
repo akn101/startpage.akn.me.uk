@@ -2,30 +2,80 @@
 
 import { useState } from "react";
 import { useTimeTracker, fmtDuration } from "@/context/TimeTrackerContext";
+import { MAX_SESSION_LABEL } from "@/lib/time-tracker";
 
 export default function TimeTracker() {
-  const { timers, sessions, start, stop, stopAll } = useTimeTracker();
+  const {
+    timers,
+    sessions,
+    error,
+    failedCount,
+    saving,
+    start,
+    stop,
+    stopAll,
+    reload,
+    retryFailed,
+  } = useTimeTracker();
   const [inputLabel, setInputLabel] = useState("");
   const [showAll, setShowAll] = useState(false);
   const visibleSessions = showAll ? sessions : sessions.slice(0, 5);
+  const trimmedInput = inputLabel.trim();
+
+  const submitStart = () => {
+    if (!trimmedInput) return;
+    start(trimmedInput);
+    setInputLabel("");
+  };
 
   return (
-    <div className="tracker-widget glass-sm">
+    <div className="tracker-widget glass-sm" aria-busy={saving}>
       <div className="tracker-header">
-        <span>Timer</span>
+        <span className="tracker-header-title">
+          Timer
+          {saving && <span className="tracker-saving-hint">Saving…</span>}
+        </span>
         {timers.length > 1 && (
-          <button type="button" className="tracker-stop-all" onClick={stopAll}>stop all</button>
+          <button
+            type="button"
+            className="tracker-stop-all"
+            aria-label={`Stop all ${timers.length} timers`}
+            onClick={() => { void stopAll(); }}
+          >
+            stop all
+          </button>
         )}
       </div>
+
+      {error && (
+        <div className="tracker-status-row" role="status">
+          <span className="tracker-status-warn" title={error}>{error}</span>
+          <button
+            type="button"
+            className="tracker-retry-btn"
+            disabled={saving}
+            onClick={() => { void (failedCount > 0 ? retryFailed() : reload()); }}
+          >
+            {failedCount > 1 ? `Retry (${failedCount})` : "Retry"}
+          </button>
+        </div>
+      )}
 
       {/* Active timers list */}
       {timers.length > 0 && (
         <div className="tracker-active-list">
           {timers.map((t) => (
             <div key={t.id} className="tracker-active-item">
-              <span className="tracker-active-label">{t.label}</span>
+              <span className="tracker-active-label" title={t.label}>{t.label}</span>
               <span className="tracker-elapsed">{fmtDuration(t.elapsed)}</span>
-              <button type="button" className="tracker-btn running" onClick={() => stop(t.id)}>stop</button>
+              <button
+                type="button"
+                className="tracker-btn running"
+                aria-label={`Stop timer ${t.label}`}
+                onClick={() => { void stop(t.id); }}
+              >
+                stop
+              </button>
             </div>
           ))}
         </div>
@@ -35,12 +85,15 @@ export default function TimeTracker() {
       <div className="tracker-row">
         <input
           className="tracker-label-input"
+          aria-label="Timer task label"
+          maxLength={MAX_SESSION_LABEL}
           placeholder={timers.length > 0 ? "+ another task…" : "what are you working on?"}
           value={inputLabel}
           onChange={(e) => setInputLabel(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && inputLabel.trim()) {
-              start(inputLabel.trim());
+            if (e.key === "Enter" && trimmedInput) {
+              submitStart();
+            } else if (e.key === "Escape") {
               setInputLabel("");
             }
           }}
@@ -48,8 +101,9 @@ export default function TimeTracker() {
         <button
           type="button"
           className="tracker-btn"
-          disabled={!inputLabel.trim()}
-          onClick={() => { if (inputLabel.trim()) { start(inputLabel.trim()); setInputLabel(""); } }}
+          aria-label="Start timer"
+          disabled={!trimmedInput}
+          onClick={submitStart}
         >
           start
         </button>
@@ -61,7 +115,17 @@ export default function TimeTracker() {
           <div className="tracker-sessions">
             {visibleSessions.map((s) => (
               <div key={s.id} className="tracker-session">
-                <span className="tracker-session-label" title={s.label}>{s.label}</span>
+                <span
+                  className="tracker-session-label"
+                  title={s.project ? `${s.label} — ${s.project}` : s.label}
+                >
+                  {s.label}
+                </span>
+                {s.project && (
+                  <span className="tracker-session-project" title={s.project}>
+                    {s.project}
+                  </span>
+                )}
                 <span className="tracker-session-dur">{fmtDuration(s.duration_s)}</span>
               </div>
             ))}
