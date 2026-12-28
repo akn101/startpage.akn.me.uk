@@ -818,6 +818,51 @@ html, body, main {
   justify-content: space-between;
 }
 
+.tracker-header-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.tracker-saving-hint {
+  font-size: 0.52rem;
+  letter-spacing: 0.08em;
+  text-transform: none;
+  color: rgba(175,150,255,0.72);
+}
+
+.tracker-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.tracker-status-warn {
+  font-size: 0.58rem;
+  color: rgba(251,191,36,0.78);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tracker-retry-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 999px;
+  color: rgba(255,255,255,0.78);
+  font-family: inherit;
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.42rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+.tracker-retry-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.28); }
+.tracker-retry-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
 .tracker-stop-all {
   background: none;
   border: none;
@@ -909,6 +954,8 @@ html, body, main {
 }
 
 .tracker-btn:hover { background: rgba(150,120,255,0.25); border-color: rgba(150,120,255,0.5); }
+.tracker-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.tracker-btn:disabled:hover { background: rgba(150,120,255,0.15); border-color: rgba(150,120,255,0.3); }
 
 .tracker-btn.running {
   background: rgba(255,100,100,0.1);
@@ -943,7 +990,21 @@ html, body, main {
   color: rgba(255,255,255,0.68);
 }
 
-.tracker-session-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tracker-session-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tracker-session-project {
+  font-size: 0.52rem;
+  letter-spacing: 0.04em;
+  color: rgba(196,181,253,0.78);
+  background: rgba(150,120,255,0.10);
+  border: 1px solid rgba(150,120,255,0.20);
+  border-radius: 999px;
+  padding: 0.04rem 0.36rem;
+  max-width: 5.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .tracker-session-dur { color: rgba(175,150,255,0.88); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
 .tracker-toggle-more {
