@@ -14,7 +14,7 @@ interface Bubble {
   wobbleSpeed: number;
 }
 
-const BG = "#06060f";
+const BG = "#0A0A09";
 
 function makeBubble(w: number, h: number): Bubble {
   const r = 30 + Math.random() * 70;

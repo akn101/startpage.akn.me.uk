@@ -723,7 +723,7 @@ html, body, main {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #06060f;
+  background: #0A0A09;
 }
 
 .access-card {
@@ -2685,8 +2685,8 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 .ub-badge {
   font-size: 0.54rem;
   color: rgba(210, 198, 255, 0.8);
-  background: rgba(150, 120, 255, 0.14);
-  border: 1px solid rgba(150, 120, 255, 0.28);
+  background: rgba(255, 91, 18, 0.14);
+  border: 1px solid rgba(255, 91, 18, 0.28);
   border-radius: 999px;
   padding: 0.08rem 0.42rem;
   white-space: nowrap;
@@ -2735,8 +2735,8 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 }
 .ub-tab:hover { color: rgba(255, 255, 255, 0.86); }
 .ub-tab.active {
-  background: rgba(150, 120, 255, 0.18);
-  border-color: rgba(150, 120, 255, 0.42);
+  background: rgba(255, 91, 18, 0.18);
+  border-color: rgba(255, 91, 18, 0.42);
   color: rgba(228, 218, 255, 0.98);
 }
 .ub-brief-body {
@@ -2898,8 +2898,8 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
   font-size: 0.58rem;
   color: rgba(214, 204, 255, 0.84);
   text-decoration: none;
-  background: rgba(150, 120, 255, 0.12);
-  border: 1px solid rgba(150, 120, 255, 0.26);
+  background: rgba(255, 91, 18, 0.12);
+  border: 1px solid rgba(255, 91, 18, 0.26);
   border-radius: 999px;
   padding: 0.14rem 0.5rem;
   white-space: nowrap;
@@ -2907,8 +2907,8 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
   transition: background 0.15s, border-color 0.15s;
 }
 .ub-navidrome-link:hover {
-  background: rgba(150, 120, 255, 0.22);
-  border-color: rgba(150, 120, 255, 0.42);
+  background: rgba(255, 91, 18, 0.22);
+  border-color: rgba(255, 91, 18, 0.42);
 }
 .ub-music-row {
   display: flex;
@@ -2971,8 +2971,8 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
   color: #fff;
 }
 .ub-icon-btn.is-primary {
-  background: rgba(150, 120, 255, 0.2);
-  border-color: rgba(150, 120, 255, 0.42);
+  background: rgba(255, 91, 18, 0.2);
+  border-color: rgba(255, 91, 18, 0.42);
   color: rgba(235, 228, 255, 0.98);
 }
 .ub-icon-btn:disabled {
@@ -2998,8 +2998,8 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
   white-space: nowrap;
 }
 .ub-airplay-pill.active {
-  background: rgba(150, 120, 255, 0.18);
-  border-color: rgba(150, 120, 255, 0.4);
+  background: rgba(255, 91, 18, 0.18);
+  border-color: rgba(255, 91, 18, 0.4);
   color: rgba(226, 216, 255, 0.96);
 }
 .ub-airplay-menu {
@@ -3031,7 +3031,7 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 }
 .ub-airplay-opt:hover { background: rgba(255, 255, 255, 0.08); }
 .ub-airplay-opt.active {
-  background: rgba(150, 120, 255, 0.2);
+  background: rgba(255, 91, 18, 0.2);
   color: #fff;
 }
 
@@ -3083,7 +3083,7 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
 /* ── PIN pad (TV lock + sensitive PinGate) ───────────────────────────── */
 .pin-overlay {
   position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center;
-  background: rgba(6, 6, 15, 0.97); backdrop-filter: blur(12px);
+  background: rgba(10, 10, 9, 0.97); backdrop-filter: blur(12px);
 }
 .pin-inline { display: flex; justify-content: center; padding: 0.5rem 0; }
 .pin-card { padding: 2rem 2.25rem; text-align: center; min-width: 300px; }
