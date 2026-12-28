@@ -2687,6 +2687,45 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
   font-size: 0.66rem;
   color: rgba(255, 255, 255, 0.44);
 }
+.ub-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.ub-music-status-row {
+  padding-top: 0.2rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.ub-status-warn {
+  font-size: 0.58rem;
+  color: rgba(251, 191, 36, 0.78);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ub-retry-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.78);
+  font-family: inherit;
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.42rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+.ub-retry-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+.ub-retry-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .ub-weather-row {
   display: flex;
   align-items: center;

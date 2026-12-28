@@ -119,6 +119,29 @@ describe("/api/integrations/briefing", () => {
       briefing: { title: "Morning brief" },
     });
   });
+
+  it("returns briefing: null if upstream returns a JSON array", async () => {
+    mockAuthed = true;
+    process.env.LIFE_API_URL = "https://life.example.test";
+    process.env.LIFE_API_TOKEN = "dummy-life-token";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(["unexpected"]), { status: 200 }))
+    );
+
+    const { GET } = await load("@/app/api/integrations/briefing/route");
+    const res = await GET(new Request("http://t/api/integrations/briefing?kind=weekly"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toMatchObject({
+      configured: true,
+      ok: true,
+      active_kind: "weekly",
+      briefing: null,
+      recent: [],
+    });
+  });
 });
 
 describe("/api/integrations/music", () => {

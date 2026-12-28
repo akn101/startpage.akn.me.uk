@@ -7,7 +7,7 @@ export const revalidate = 0;
 const ALLOWED_KINDS = new Set<BriefingKind>(["auto", "morning", "midday", "evening", "weekly"]);
 
 function normalizeBriefingResponse(raw: unknown, requestedKind: BriefingKind) {
-  if (!raw || typeof raw !== "object") {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {
       configured: true,
       ok: true,

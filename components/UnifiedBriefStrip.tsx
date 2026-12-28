@@ -1,266 +1,35 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { fetchWeatherCached, interpretWeather, WeatherData } from "@/lib/weather";
-
-type BriefingTab = "morning" | "midday" | "evening" | "weekly";
-
-interface BriefingDoc {
-  id?: string;
-  kind?: string;
-  title?: string;
-  summary?: string;
-  highlights?: string[];
-  body_md?: string;
-  created_at?: string;
-}
-
-interface BriefingApiResponse {
-  configured: boolean;
-  ok?: boolean;
-  active_kind?: string | null;
-  briefing?: Record<string, unknown> | null;
-  recent?: unknown[];
-  error?: string;
-  fetchedAt?: string;
-}
-
-interface TrackInfo {
-  id?: string;
-  title: string;
-  artist: string | null;
-  album: string | null;
-  source: string;
-  isPlaying: boolean;
-  streamUrl?: string | null;
-}
-
-interface AirPlayDevice {
-  name: string;
-  active: boolean;
-}
-
-interface SubsonicTrack {
-  id: string;
-  title: string;
-  artist: string | null;
-  album: string | null;
-  coverUrl: string | null;
-  streamUrl: string;
-  duration: number | null;
-}
-
-interface MusicApiResponse {
-  configured: boolean;
-  lifeConfigured?: boolean;
-  subsonicConfigured?: boolean;
-  navidromeUrl?: string;
-  life?: Record<string, unknown> | null;
-  lifeError?: boolean;
-  subsonic?: {
-    configured: boolean;
-    nowPlaying: SubsonicTrack[];
-    random: SubsonicTrack[];
-    error?: boolean;
-  };
-  fetchedAt?: string;
-}
-
-const DEFAULT_NAVIDROME_URL = "https://cloud.akn.me.uk/music";
-const BRIEF_TABS: { id: BriefingTab; label: string }[] = [
-  { id: "morning", label: "Morning" },
-  { id: "midday", label: "Midday" },
-  { id: "evening", label: "Evening" },
-  { id: "weekly", label: "Weekly" },
-];
-
-function localSlotKind(hour = new Date().getHours()): "morning" | "midday" | "evening" {
-  if (hour >= 5 && hour < 13) return "morning";
-  if (hour >= 13 && hour < 18) return "midday";
-  return "evening";
-}
-
-function briefingHeading(kind: string | null | undefined): string {
-  const k = (kind ?? "").toLowerCase();
-  if (k === "morning") return "Morning Briefing";
-  if (k === "midday") return "Midday Pulse";
-  if (k === "evening") return "Evening Recap";
-  if (k === "weekly") return "Weekly Digest";
-  const slot = localSlotKind();
-  if (slot === "morning") return "Morning Briefing";
-  if (slot === "midday") return "Midday Pulse";
-  return "Evening Recap";
-}
-
-function formatFreshness(iso?: string): string {
-  if (!iso) return "";
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return "";
-  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60_000));
-  if (diffMin < 2) return "Just now";
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.round(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const d = new Date(ts);
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-}
-
-function parseBriefingDoc(raw: Record<string, unknown> | null | undefined): BriefingDoc | null {
-  if (!raw || typeof raw !== "object") return null;
-  const title =
-    (typeof raw.title === "string" && raw.title.trim()) ||
-    (typeof raw.headline === "string" && raw.headline.trim()) ||
-    undefined;
-  const summary =
-    (typeof raw.summary === "string" && raw.summary.trim()) ||
-    (typeof raw.tldr === "string" && raw.tldr.trim()) ||
-    (typeof raw.excerpt === "string" && raw.excerpt.trim()) ||
-    undefined;
-  const rawHighlights = Array.isArray(raw.highlights)
-    ? raw.highlights
-    : Array.isArray(raw.bullets)
-      ? raw.bullets
-      : [];
-  const highlights = rawHighlights
-    .map((h) => (typeof h === "string" ? h.trim() : ""))
-    .filter(Boolean)
-    .slice(0, 6);
-  const body_md =
-    (typeof raw.body_md === "string" && raw.body_md.trim()) ||
-    (typeof raw.body === "string" && raw.body.trim()) ||
-    (typeof raw.markdown === "string" && raw.markdown.trim()) ||
-    (typeof raw.content === "string" && raw.content.trim()) ||
-    undefined;
-  const created_at =
-    (typeof raw.created_at === "string" && raw.created_at) ||
-    (typeof raw.generated_at === "string" && raw.generated_at) ||
-    (typeof raw.updated_at === "string" && raw.updated_at) ||
-    (typeof raw.date === "string" && raw.date) ||
-    undefined;
-  const kind = typeof raw.kind === "string" ? raw.kind : undefined;
-  const id = typeof raw.id === "string" ? raw.id : undefined;
-
-  if (!title && !summary && highlights.length === 0 && !body_md) return null;
-  return { id, kind, title, summary, highlights, body_md, created_at };
-}
-
-function extractTrack(life: Record<string, unknown> | null | undefined, subNp: SubsonicTrack[]): TrackInfo | null {
-  const candidates: { obj: Record<string, unknown>; source: string }[] = [];
-  if (life) {
-    if (life.now_playing && typeof life.now_playing === "object") {
-      candidates.push({ obj: life.now_playing as Record<string, unknown>, source: "Mac" });
-    }
-    if (life.nowPlaying && typeof life.nowPlaying === "object") {
-      candidates.push({ obj: life.nowPlaying as Record<string, unknown>, source: "Mac" });
-    }
-    const mac = life.mac && typeof life.mac === "object" ? (life.mac as Record<string, unknown>) : null;
-    if (mac?.now_playing && typeof mac.now_playing === "object") {
-      candidates.push({ obj: mac.now_playing as Record<string, unknown>, source: "Mac" });
-    }
-    if (mac?.title && typeof mac.title === "string") {
-      candidates.push({ obj: mac, source: "Mac" });
-    }
-    const am = life.apple_music && typeof life.apple_music === "object" ? (life.apple_music as Record<string, unknown>) : null;
-    if (am?.now_playing && typeof am.now_playing === "object") {
-      candidates.push({ obj: am.now_playing as Record<string, unknown>, source: "Apple Music" });
-    }
-    if (am?.title && typeof am.title === "string") {
-      candidates.push({ obj: am, source: "Apple Music" });
-    }
-    const navi = life.navidrome && typeof life.navidrome === "object" ? (life.navidrome as Record<string, unknown>) : null;
-    if (navi?.now_playing && typeof navi.now_playing === "object") {
-      candidates.push({ obj: navi.now_playing as Record<string, unknown>, source: "Navidrome" });
-    }
-    if (navi?.title && typeof navi.title === "string") {
-      candidates.push({ obj: navi, source: "Navidrome" });
-    }
-  }
-
-  for (const { obj, source } of candidates) {
-    const title = typeof obj.title === "string" ? obj.title.trim() : typeof obj.name === "string" ? obj.name.trim() : "";
-    if (!title) continue;
-    const artist = typeof obj.artist === "string" && obj.artist.trim() ? obj.artist.trim() : null;
-    const album = typeof obj.album === "string" && obj.album.trim() ? obj.album.trim() : null;
-    const src = typeof obj.source === "string" && obj.source.trim() ? obj.source.trim() : source;
-    const isPlaying =
-      obj.is_playing === true ||
-      obj.playing === true ||
-      (typeof obj.state === "string" && obj.state.toLowerCase() === "playing");
-    return { title, artist, album, source: src, isPlaying };
-  }
-
-  if (subNp.length > 0) {
-    const t = subNp[0];
-    return {
-      id: t.id,
-      title: t.title,
-      artist: t.artist,
-      album: t.album,
-      source: "Navidrome",
-      isPlaying: true,
-      streamUrl: t.streamUrl,
-    };
-  }
-  return null;
-}
-
-function extractAirPlayDevices(life: Record<string, unknown> | null | undefined): AirPlayDevice[] {
-  if (!life) return [];
-  const rawList = Array.isArray(life.airplay_devices)
-    ? life.airplay_devices
-    : Array.isArray(life.airplayDevices)
-      ? life.airplayDevices
-      : Array.isArray(life.devices)
-        ? life.devices
-        : [];
-  const out: AirPlayDevice[] = [];
-  for (const item of rawList) {
-    if (typeof item === "string" && item.trim()) {
-      out.push({ name: item.trim(), active: false });
-    } else if (item && typeof item === "object") {
-      const o = item as Record<string, unknown>;
-      const name = typeof o.name === "string" ? o.name.trim() : "";
-      if (!name) continue;
-      out.push({ name, active: o.active === true || o.selected === true });
-    }
-  }
-  return out;
-}
+import {
+  BRIEF_TABS,
+  DEFAULT_NAVIDROME_URL,
+  briefingHeading,
+  extractAirPlayDevices,
+  extractSubsonicTracks,
+  extractTrack,
+  formatFreshness,
+  getMusicWarning,
+  isBriefingApiResponse,
+  isBriefingTab,
+  isMusicApiResponse,
+  localSlotKind,
+  normalizeStripError,
+  parseBriefingBlocks,
+  parseBriefingDoc,
+  safeExternalUrl,
+  type BriefingApiResponse,
+  type BriefingTab,
+  type MusicApiResponse,
+  type SubsonicTrack,
+  type TrackInfo,
+} from "@/lib/unified-brief-strip";
 
 function renderSafeBodyLines(md: string) {
-  const lines = md.split(/\r?\n/);
-  const blocks: { kind: "heading" | "list" | "p"; text?: string; items?: string[] }[] = [];
-  let listBuf: string[] = [];
-
-  const flushList = () => {
-    if (listBuf.length > 0) {
-      blocks.push({ kind: "list", items: listBuf });
-      listBuf = [];
-    }
-  };
-
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) {
-      flushList();
-      continue;
-    }
-    if (/^#{1,4}\s+/.test(line)) {
-      flushList();
-      blocks.push({ kind: "heading", text: line.replace(/^#{1,4}\s+/, "") });
-      continue;
-    }
-    if (/^[-*•]\s+/.test(line)) {
-      listBuf.push(line.replace(/^[-*•]\s+/, ""));
-      continue;
-    }
-    flushList();
-    blocks.push({ kind: "p", text: line });
-  }
-  flushList();
-
-  return blocks.map((b, i) => {
+  return parseBriefingBlocks(md).map((b, i) => {
     if (b.kind === "heading") {
       return (
         <h4 key={i} className="ub-md-heading">
@@ -268,7 +37,7 @@ function renderSafeBodyLines(md: string) {
         </h4>
       );
     }
-    if (b.kind === "list" && b.items) {
+    if (b.kind === "list") {
       return (
         <ul key={i} className="ub-md-list">
           {b.items.map((item, idx) => (
@@ -322,72 +91,199 @@ function WeatherGlyph({ kind }: { kind: string }) {
 export default function UnifiedBriefStrip() {
   const { authenticated } = useAuth();
   const briefCardRef = useRef<HTMLDivElement>(null);
+  const airplayWrapRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const mountedRef = useRef(true);
+
+  const briefAbortRef = useRef<AbortController | null>(null);
+  const briefSeqRef = useRef(0);
+  const musicAbortRef = useRef<AbortController | null>(null);
+  const musicSeqRef = useRef(0);
+  const musicBusyRef = useRef(false);
 
   const [activeTab, setActiveTab] = useState<BriefingTab>(() => localSlotKind());
   const activeTabRef = useRef<BriefingTab>(activeTab);
   activeTabRef.current = activeTab;
+
   const [briefRes, setBriefRes] = useState<BriefingApiResponse | null>(null);
+  const [briefLoadedTab, setBriefLoadedTab] = useState<BriefingTab | null>(null);
+  const [briefError, setBriefError] = useState<string | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
   const [weather, setWeather] = useState<WeatherData | null>(null);
 
   const [musicRes, setMusicRes] = useState<MusicApiResponse | null>(null);
+  const [musicError, setMusicError] = useState<string | null>(null);
   const [musicBusy, setMusicBusy] = useState(false);
   const [musicNotice, setMusicNotice] = useState<string | null>(null);
   const [airplayOpen, setAirplayOpen] = useState(false);
   const [localTrack, setLocalTrack] = useState<SubsonicTrack | null>(null);
   const [localPlaying, setLocalPlaying] = useState(false);
 
+  const clearPrivateMusicState = useCallback(() => {
+    audioRef.current?.pause();
+    setMusicRes(null);
+    setLocalTrack(null);
+    setLocalPlaying(false);
+    setAirplayOpen(false);
+  }, []);
+
+  const clearAllPrivateState = useCallback(() => {
+    briefSeqRef.current++;
+    musicSeqRef.current++;
+    briefAbortRef.current?.abort();
+    musicAbortRef.current?.abort();
+    briefAbortRef.current = null;
+    musicAbortRef.current = null;
+    setBriefRes(null);
+    setBriefLoadedTab(null);
+    setBriefError(null);
+    setBriefLoading(false);
+    setExpanded(false);
+    clearPrivateMusicState();
+    setMusicError(null);
+    setMusicNotice(null);
+  }, [clearPrivateMusicState]);
+
   const loadBriefing = useCallback(async (kind: string) => {
+    briefAbortRef.current?.abort();
+    const controller = new AbortController();
+    briefAbortRef.current = controller;
+    const seq = ++briefSeqRef.current;
+
     setBriefLoading(true);
     try {
       const r = await fetch(`/api/integrations/briefing?kind=${encodeURIComponent(kind)}`, {
         cache: "no-store",
+        signal: controller.signal,
       });
+      if (seq !== briefSeqRef.current) return;
+
       if (!r.ok) {
-        setBriefRes({ configured: true, ok: false, error: `HTTP ${r.status}` });
+        const errPayload = await r.json().catch(() => null);
+        if (seq !== briefSeqRef.current) return;
+        const msg = normalizeStripError(r.status, errPayload, "Briefing unavailable");
+        setBriefError(msg);
+        if (r.status === 401 || r.status === 423) {
+          setBriefRes(null);
+          setBriefLoadedTab(null);
+          setExpanded(false);
+        }
         return;
       }
-      const data = (await r.json()) as BriefingApiResponse;
-      setBriefRes(data);
-      if (kind === "auto" && data.active_kind) {
-        const ak = data.active_kind.toLowerCase();
-        if (ak === "morning" || ak === "midday" || ak === "evening" || ak === "weekly") {
-          setActiveTab(ak);
-        }
+
+      const raw: unknown = await r.json().catch(() => null);
+      if (seq !== briefSeqRef.current) return;
+
+      if (!isBriefingApiResponse(raw)) {
+        setBriefError("Briefing unavailable (invalid response)");
+        return;
       }
-    } catch {
-      setBriefRes({ configured: true, ok: false, error: "Network error" });
+      if (raw.ok === false) {
+        setBriefError(raw.error?.trim() || "Briefing unavailable");
+        return;
+      }
+
+      setBriefRes(raw);
+      setBriefError(null);
+
+      const normalizedActive = typeof raw.active_kind === "string" ? raw.active_kind.toLowerCase() : "";
+      if (kind === "auto" && isBriefingTab(normalizedActive)) {
+        setActiveTab(normalizedActive);
+        setBriefLoadedTab(normalizedActive);
+      } else if (isBriefingTab(kind)) {
+        setBriefLoadedTab(kind);
+      } else {
+        setBriefLoadedTab(activeTabRef.current);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (seq !== briefSeqRef.current) return;
+      setBriefError("Network error");
     } finally {
-      setBriefLoading(false);
+      if (seq === briefSeqRef.current) {
+        setBriefLoading(false);
+      }
     }
   }, []);
 
   const loadMusic = useCallback(async () => {
+    musicAbortRef.current?.abort();
+    const controller = new AbortController();
+    musicAbortRef.current = controller;
+    const seq = ++musicSeqRef.current;
+
     try {
-      const r = await fetch("/api/integrations/music", { cache: "no-store" });
-      if (!r.ok) return;
-      const data = (await r.json()) as MusicApiResponse;
-      setMusicRes(data);
-    } catch {
-      /* ignore */
+      const r = await fetch("/api/integrations/music", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (seq !== musicSeqRef.current) return;
+
+      if (!r.ok) {
+        const errPayload = await r.json().catch(() => null);
+        if (seq !== musicSeqRef.current) return;
+        const msg = normalizeStripError(r.status, errPayload, "Music unavailable");
+        setMusicError(msg);
+        if (r.status === 401 || r.status === 423) {
+          clearPrivateMusicState();
+          setMusicNotice(msg);
+        }
+        return;
+      }
+
+      const raw: unknown = await r.json().catch(() => null);
+      if (seq !== musicSeqRef.current) return;
+
+      if (!isMusicApiResponse(raw)) {
+        setMusicError("Music unavailable (invalid response)");
+        return;
+      }
+      setMusicRes(raw);
+      setMusicError(null);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (seq !== musicSeqRef.current) return;
+      setMusicError("Music unavailable");
     }
-  }, []);
+  }, [clearPrivateMusicState]);
 
   useEffect(() => {
-    if (!authenticated) return;
-    loadBriefing("auto");
-    loadMusic();
-    fetchWeatherCached().then(setWeather).catch(() => {});
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearAllPrivateState();
+    };
+  }, [clearAllPrivateState]);
+
+  useEffect(() => {
+    if (!authenticated) {
+      clearAllPrivateState();
+      return;
+    }
+
+    let cancelled = false;
+    void loadBriefing("auto");
+    void loadMusic();
+    fetchWeatherCached()
+      .then((data) => {
+        if (!cancelled) setWeather(data);
+      })
+      .catch(() => {});
 
     const onRefresh = () => {
-      loadBriefing(activeTabRef.current);
-      loadMusic();
-      fetchWeatherCached().then(setWeather).catch(() => {});
+      void loadBriefing(activeTabRef.current);
+      void loadMusic();
+      fetchWeatherCached()
+        .then((data) => {
+          if (!cancelled) setWeather(data);
+        })
+        .catch(() => {});
     };
-    const onRefreshMusic = () => loadMusic();
+    const onRefreshMusic = () => {
+      void loadMusic();
+    };
     const onOpenBrief = () => {
       setExpanded(true);
       briefCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -403,24 +299,68 @@ export default function UnifiedBriefStrip() {
     window.addEventListener("openLatestBriefing", onOpenBrief);
     window.addEventListener("openAirplayPicker", onOpenAirplay);
     return () => {
+      cancelled = true;
+      briefAbortRef.current?.abort();
+      musicAbortRef.current?.abort();
       window.removeEventListener("refreshData", onRefresh);
       window.removeEventListener("refreshMusic", onRefreshMusic);
       window.removeEventListener("openLatestBriefing", onOpenBrief);
       window.removeEventListener("openAirplayPicker", onOpenAirplay);
     };
-  }, [authenticated, loadBriefing, loadMusic]);
+  }, [authenticated, clearAllPrivateState, loadBriefing, loadMusic]);
+
+  useEffect(() => {
+    if (!airplayOpen) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") setAirplayOpen(false);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (airplayWrapRef.current && !airplayWrapRef.current.contains(e.target as Node)) {
+        setAirplayOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [airplayOpen]);
 
   const handleTab = useCallback(
     (tab: BriefingTab) => {
       setActiveTab(tab);
       setExpanded(false);
-      loadBriefing(tab);
+      setBriefError(null);
+      void loadBriefing(tab);
     },
     [loadBriefing]
   );
 
+  const handleTabKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+      let nextIdx: number | null = null;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % BRIEF_TABS.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + BRIEF_TABS.length) % BRIEF_TABS.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = BRIEF_TABS.length - 1;
+      if (nextIdx === null) return;
+      e.preventDefault();
+      const nextTab = BRIEF_TABS[nextIdx].id;
+      handleTab(nextTab);
+      document.getElementById(`ub-tab-${nextTab}`)?.focus();
+    },
+    [handleTab]
+  );
+
   const sendControl = useCallback(
-    async (payload: { action: "play_pause" | "next" | "prev" | "volume_set" | "airplay_select"; value?: number; target_device?: string }) => {
+    async (payload: {
+      action: "play_pause" | "next" | "prev" | "volume_set" | "airplay_select";
+      value?: number;
+      target_device?: string;
+    }) => {
+      if (musicBusyRef.current) return;
+      musicBusyRef.current = true;
       setMusicBusy(true);
       setMusicNotice(null);
       try {
@@ -429,9 +369,17 @@ export default function UnifiedBriefStrip() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        const data = (await r.json().catch(() => ({}))) as { error?: string; configured?: boolean };
+        const data = (await r.json().catch(() => null)) as { error?: string; configured?: boolean } | null;
         if (!r.ok) {
-          setMusicNotice(data.configured === false ? "Life API offline" : data.error ?? `HTTP ${r.status}`);
+          const msg =
+            data?.configured === false
+              ? "Life API offline"
+              : normalizeStripError(r.status, data, "Control failed");
+          if (r.status === 401 || r.status === 423) {
+            clearPrivateMusicState();
+            setMusicError(msg);
+          }
+          setMusicNotice(msg);
           return;
         }
         setAirplayOpen(false);
@@ -439,23 +387,35 @@ export default function UnifiedBriefStrip() {
       } catch {
         setMusicNotice("Control failed");
       } finally {
+        musicBusyRef.current = false;
         setMusicBusy(false);
       }
     },
-    [loadMusic]
+    [clearPrivateMusicState, loadMusic]
   );
 
   const playRandomSubsonic = useCallback(async () => {
+    if (musicBusyRef.current) return;
+    musicBusyRef.current = true;
     setMusicBusy(true);
     setMusicNotice(null);
     try {
       const r = await fetch("/api/music/subsonic/random", { cache: "no-store" });
       if (!r.ok) {
-        setMusicNotice("Navidrome unavailable");
+        const errPayload = await r.json().catch(() => null);
+        const msg =
+          r.status === 401 || r.status === 423
+            ? normalizeStripError(r.status, errPayload, "Navidrome unavailable")
+            : "Navidrome unavailable";
+        if (r.status === 401 || r.status === 423) {
+          clearPrivateMusicState();
+          setMusicError(msg);
+        }
+        setMusicNotice(msg);
         return;
       }
-      const list = (await r.json()) as SubsonicTrack[];
-      if (!Array.isArray(list) || list.length === 0) {
+      const list = extractSubsonicTracks(await r.json().catch(() => null));
+      if (list.length === 0) {
         setMusicNotice("No tracks found");
         return;
       }
@@ -463,14 +423,18 @@ export default function UnifiedBriefStrip() {
       setLocalTrack(pick);
       setLocalPlaying(true);
       requestAnimationFrame(() => {
-        audioRef.current?.play().catch(() => setLocalPlaying(false));
+        if (!mountedRef.current) return;
+        audioRef.current?.play().catch(() => {
+          if (mountedRef.current) setLocalPlaying(false);
+        });
       });
     } catch {
       setMusicNotice("Navidrome unavailable");
     } finally {
+      musicBusyRef.current = false;
       setMusicBusy(false);
     }
-  }, [localTrack]);
+  }, [clearPrivateMusicState, localTrack]);
 
   const handlePlayPause = useCallback(() => {
     if (localTrack && audioRef.current) {
@@ -483,15 +447,19 @@ export default function UnifiedBriefStrip() {
       }
       return;
     }
-    sendControl({ action: "play_pause" });
+    void sendControl({ action: "play_pause" });
   }, [localTrack, localPlaying, sendControl]);
 
-  const doc = useMemo(() => parseBriefingDoc(briefRes?.briefing ?? null), [briefRes]);
+  const cachedDoc = useMemo(() => parseBriefingDoc(briefRes?.briefing ?? null), [briefRes]);
+  const docMatchesActiveTab = briefLoadedTab === activeTab;
+  const doc = docMatchesActiveTab ? cachedDoc : null;
+
   const lifeConfigured = briefRes?.configured === true || musicRes?.lifeConfigured === true;
   const subsonicOn = musicRes?.subsonic?.configured === true || musicRes?.subsonicConfigured === true;
-  const navidromeUrl = musicRes?.navidromeUrl ?? DEFAULT_NAVIDROME_URL;
+  const navidromeUrl = safeExternalUrl(musicRes?.navidromeUrl, DEFAULT_NAVIDROME_URL);
   const airplayDevices = useMemo(() => extractAirPlayDevices(musicRes?.life ?? null), [musicRes]);
   const activeSpeaker = airplayDevices.find((d) => d.active)?.name ?? null;
+  const musicWarning = getMusicWarning(musicRes, musicError, lifeConfigured, subsonicOn);
 
   const displayedTrack: TrackInfo | null = useMemo(() => {
     if (localTrack) {
@@ -510,10 +478,12 @@ export default function UnifiedBriefStrip() {
 
   if (!authenticated) return null;
 
-  const isBriefUnconfigured = briefRes !== null && briefRes.configured === false;
-  const isCompactStrip = isBriefUnconfigured && !displayedTrack && !subsonicOn;
-  const heading = briefingHeading(briefRes?.active_kind ?? doc?.kind ?? activeTab);
-  const freshness = formatFreshness(doc?.created_at ?? briefRes?.fetchedAt);
+  const isBriefUnconfigured = briefRes !== null && briefRes.configured === false && !briefError;
+  const isCompactStrip = isBriefUnconfigured && !displayedTrack && !subsonicOn && !musicWarning;
+  const heading = briefingHeading(
+    docMatchesActiveTab ? briefRes?.active_kind ?? doc?.kind ?? activeTab : activeTab
+  );
+  const freshness = docMatchesActiveTab ? formatFreshness(doc?.created_at ?? briefRes?.fetchedAt) : "";
   const weatherInfo = weather ? interpretWeather(weather.code) : null;
 
   return (
@@ -542,14 +512,18 @@ export default function UnifiedBriefStrip() {
 
             {!isBriefUnconfigured && (
               <div className="ub-tabs" role="tablist" aria-label="Briefing timeframe">
-                {BRIEF_TABS.map((t) => (
+                {BRIEF_TABS.map((t, idx) => (
                   <button
                     key={t.id}
+                    id={`ub-tab-${t.id}`}
                     type="button"
                     role="tab"
                     aria-selected={activeTab === t.id}
+                    aria-controls="ub-brief-panel"
+                    tabIndex={activeTab === t.id ? 0 : -1}
                     className={`ub-tab${activeTab === t.id ? " active" : ""}`}
                     onClick={() => handleTab(t.id)}
+                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   >
                     {t.label}
                   </button>
@@ -563,13 +537,35 @@ export default function UnifiedBriefStrip() {
           </div>
 
           {!isBriefUnconfigured && (
-            <div className="ub-brief-body">
+            <div
+              id="ub-brief-panel"
+              role="tabpanel"
+              aria-labelledby={`ub-tab-${activeTab}`}
+              aria-busy={briefLoading}
+              className="ub-brief-body"
+            >
+              {briefError && (
+                <div className="ub-status-row" role="alert">
+                  <span className="ub-status-warn">
+                    {doc ? `Couldn't refresh briefing (${briefError})` : `Briefing unavailable (${briefError})`}
+                  </span>
+                  <button
+                    type="button"
+                    className="ub-retry-btn"
+                    disabled={briefLoading}
+                    onClick={() => void loadBriefing(activeTab)}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
               {briefLoading && !doc ? (
                 <span className="ub-muted">Loading briefing…</span>
-              ) : briefRes?.ok === false ? (
-                <span className="ub-muted">Briefing unavailable ({briefRes.error ?? "upstream error"})</span>
               ) : !doc ? (
-                <span className="ub-muted">No {activeTab} briefing recorded yet.</span>
+                !briefError && (
+                  <span className="ub-muted">No {activeTab} briefing recorded yet.</span>
+                )
               ) : (
                 <>
                   {doc.title && <h3 className="ub-headline">{doc.title}</h3>}
@@ -588,6 +584,7 @@ export default function UnifiedBriefStrip() {
                     <button
                       type="button"
                       className="ub-expand-btn"
+                      aria-expanded={expanded}
                       onClick={() => setExpanded((v) => !v)}
                     >
                       {expanded ? "Collapse briefing" : "Read full briefing"}
@@ -668,7 +665,7 @@ export default function UnifiedBriefStrip() {
                 aria-label="Previous track"
                 title="Previous track"
                 disabled={musicBusy || (!lifeConfigured && !localTrack)}
-                onClick={() => (localTrack ? playRandomSubsonic() : sendControl({ action: "prev" }))}
+                onClick={() => (localTrack ? void playRandomSubsonic() : void sendControl({ action: "prev" }))}
               >
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
                   <path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" />
@@ -698,7 +695,7 @@ export default function UnifiedBriefStrip() {
                 aria-label="Next track"
                 title="Next track"
                 disabled={musicBusy || (!lifeConfigured && !localTrack)}
-                onClick={() => (localTrack ? playRandomSubsonic() : sendControl({ action: "next" }))}
+                onClick={() => (localTrack ? void playRandomSubsonic() : void sendControl({ action: "next" }))}
               >
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
                   <path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z" />
@@ -712,7 +709,7 @@ export default function UnifiedBriefStrip() {
                   aria-label="Play random Navidrome track"
                   title="Random Navidrome track"
                   disabled={musicBusy}
-                  onClick={playRandomSubsonic}
+                  onClick={() => void playRandomSubsonic()}
                 >
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
@@ -721,11 +718,12 @@ export default function UnifiedBriefStrip() {
               )}
 
               {airplayDevices.length > 0 && (
-                <div className="ub-airplay-wrap">
+                <div className="ub-airplay-wrap" ref={airplayWrapRef}>
                   <button
                     type="button"
                     className={`ub-airplay-pill${activeSpeaker ? " active" : ""}`}
                     aria-expanded={airplayOpen}
+                    aria-haspopup="menu"
                     aria-label="Select AirPlay speaker"
                     title="Select AirPlay speaker"
                     onClick={() => setAirplayOpen((v) => !v)}
@@ -743,8 +741,9 @@ export default function UnifiedBriefStrip() {
                           key={d.name}
                           type="button"
                           role="menuitem"
+                          disabled={musicBusy}
                           className={`ub-airplay-opt${d.active ? " active" : ""}`}
-                          onClick={() => sendControl({ action: "airplay_select", target_device: d.name })}
+                          onClick={() => void sendControl({ action: "airplay_select", target_device: d.name })}
                         >
                           {d.name}
                         </button>
@@ -756,11 +755,30 @@ export default function UnifiedBriefStrip() {
             </div>
           </div>
 
+          {(musicWarning || (displayedTrack && musicNotice)) && (
+            <div className="ub-status-row ub-music-status-row" role="alert">
+              <span className="ub-status-warn">
+                {displayedTrack && musicNotice ? musicNotice : musicWarning}
+              </span>
+              <button
+                type="button"
+                className="ub-retry-btn"
+                disabled={musicBusy}
+                onClick={() => {
+                  setMusicNotice(null);
+                  void loadMusic();
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {localTrack && (
             <audio
               ref={audioRef}
               src={localTrack.streamUrl}
-              onEnded={playRandomSubsonic}
+              onEnded={() => void playRandomSubsonic()}
               onPause={() => setLocalPlaying(false)}
               onPlay={() => setLocalPlaying(true)}
               preload="none"
