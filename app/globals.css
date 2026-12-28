@@ -1435,6 +1435,7 @@ html, body, main {
   transition: color 0.15s;
 }
 .alarm-add-btn:hover { color: rgba(150,120,255,1); }
+.alarm-add-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .alarm-form {
   display: flex;
@@ -1443,6 +1444,58 @@ html, body, main {
   padding: 0.4rem 0;
   border-bottom: 1px solid rgba(255,255,255,0.06);
 }
+
+.alarm-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.alarm-cancel-btn {
+  background: none;
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 6px;
+  color: rgba(255,255,255,0.45);
+  font-family: inherit;
+  font-size: 0.62rem;
+  padding: 0.25rem 0.55rem;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.alarm-cancel-btn:hover { color: rgba(255,255,255,0.8); border-color: rgba(255,255,255,0.24); }
+.alarm-cancel-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.alarm-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.alarm-status-warn {
+  font-size: 0.58rem;
+  color: rgba(251,191,36,0.78);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alarm-retry-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 999px;
+  color: rgba(255,255,255,0.78);
+  font-family: inherit;
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.42rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+.alarm-retry-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.28); }
+.alarm-retry-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .alarm-time-input,
 .alarm-label-input {
@@ -1476,6 +1529,7 @@ html, body, main {
   transition: opacity 0.15s;
 }
 .alarm-item.disabled { opacity: 0.35; }
+.alarm-item.is-pending { opacity: 0.55; }
 
 .alarm-toggle {
   background: none;
@@ -1485,6 +1539,7 @@ html, body, main {
   display: flex;
   align-items: center;
 }
+.alarm-toggle:disabled { cursor: wait; }
 
 .alarm-dot {
   width: 8px;
@@ -1529,12 +1584,22 @@ html, body, main {
   transition: color 0.15s;
 }
 .alarm-remove:hover { color: rgba(255,100,100,0.7); }
+.alarm-remove:disabled { opacity: 0.4; cursor: wait; }
 
 .alarm-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
   font-size: 0.58rem;
   letter-spacing: 0.1em;
-  color: rgba(150,120,255,0.5);
+  color: rgba(150,120,255,0.62);
   margin-top: 0.1rem;
+}
+
+.alarm-next-in {
+  color: rgba(255,255,255,0.38);
+  flex-shrink: 0;
 }
 
 .alarm-empty {
@@ -1544,6 +1609,9 @@ html, body, main {
 }
 
 .alarm-ringing {
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
   background: rgba(255,200,50,0.12);
   border: 1px solid rgba(255,200,50,0.3);
   border-radius: 6px;

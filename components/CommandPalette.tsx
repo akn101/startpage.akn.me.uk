@@ -5,6 +5,7 @@ import { Command } from "cmdk";
 import { quickLinks, modules } from "@/lib/config";
 import { useTimeTracker, fmtDuration } from "@/context/TimeTrackerContext";
 import { useAuth } from "@/context/AuthContext";
+import { normalizeAlarmTime } from "@/lib/alarms";
 
 function normalizeURL(input: string): string | null {
   const s = input.trim();
@@ -23,7 +24,9 @@ interface Props {
 function parseAlarmCommand(input: string): { time: string; label: string } | null {
   const m = input.match(/^\/alarm\s+(\d{1,2}:\d{2})(.*)?$/i);
   if (!m) return null;
-  return { time: m[1].padStart(5, "0"), label: (m[2] ?? "").trim() };
+  const time = normalizeAlarmTime(m[1]);
+  if (!time) return null;
+  return { time, label: (m[2] ?? "").trim() };
 }
 
 interface SafeContact {
