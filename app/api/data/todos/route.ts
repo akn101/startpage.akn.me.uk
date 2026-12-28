@@ -1,8 +1,11 @@
 import { db } from "@/lib/supabase-server";
-import { getUid, requireOwner, requireUid } from "@/lib/auth";
+import { getUid, NO_STORE, requireOwner, requireUid } from "@/lib/auth";
 import { listTodos } from "@/lib/todos";
 import { bondsConfigured, bondsSnapshot, setBondsTaskDone } from "@/lib/bonds";
 import { parseBondsTodoId } from "@/lib/todo-sync";
+import { validateTodoIds, validateTodoText } from "@/lib/todos-widget";
+
+export const dynamic = "force-dynamic";
 
 /**
  * { todos } as before (startpage rows), plus Bonds vault tasks for the owner:
@@ -12,8 +15,8 @@ import { parseBondsTodoId } from "@/lib/todo-sync";
 export async function GET() {
   const uid = await getUid();
   const [{ data, error }, bonds] = await Promise.all([listTodos(uid), uid ? ownerBonds() : null]);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ todos: data ?? [], ...(bonds ?? {}) }, { headers: { "Cache-Control": "no-store, private" } });
+  if (error) return Response.json({ error: error.message }, { status: 500, headers: NO_STORE });
+  return Response.json({ todos: data ?? [], ...(bonds ?? {}) }, { headers: NO_STORE });
 }
 
 async function ownerBonds(): Promise<{ bonds?: unknown[]; bondsLocked?: boolean; bondsError?: string } | null> {
@@ -29,12 +32,24 @@ export async function POST(req: Request) {
   const result = await requireUid();
   if (result instanceof Response) return result;
   const { uid } = result;
-  const { text } = await req.json();
+
+  let body: { text?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
+  }
+
+  const parsed = validateTodoText(body?.text);
+  if (!parsed.ok) {
+    return Response.json({ error: parsed.error }, { status: 400, headers: NO_STORE });
+  }
+
   const { data, error } = await db.from("todos")
-    .insert({ text, done: false, user_id: uid })
+    .insert({ text: parsed.text, done: false, user_id: uid })
     .select("id, text, done, is_public, updated_at").single();
-  if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ todo: data });
+  if (error) return Response.json({ error: error.message }, { status: 500, headers: NO_STORE });
+  return Response.json({ todo: data }, { headers: NO_STORE });
 }
 
 /** { id, done?, is_public? }. An id of "bonds:<n>" ticks the Bonds vault task instead. */
@@ -42,34 +57,75 @@ export async function PATCH(req: Request) {
   const result = await requireUid();
   if (result instanceof Response) return result;
   const { uid } = result;
-  const { id, done, is_public } = await req.json();
+
+  let body: { id?: unknown; done?: unknown; is_public?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
+  }
+
+  const id = typeof body?.id === "string" ? body.id.trim() : "";
+  if (!id) {
+    return Response.json({ error: "id is required" }, { status: 400, headers: NO_STORE });
+  }
+
   const bondsId = parseBondsTodoId(id);
   if (bondsId != null) {
     const g = await requireOwner();
     if (g instanceof Response) return g;
-    if (typeof done !== "boolean") return Response.json({ error: "done required" }, { status: 400 });
+    if (typeof body.done !== "boolean") {
+      return Response.json({ error: "done required" }, { status: 400, headers: NO_STORE });
+    }
     try {
-      await setBondsTaskDone(bondsId, done);
+      await setBondsTaskDone(bondsId, body.done);
     } catch (e) {
       console.error("todos: bonds tick failed:", e instanceof Error ? e.message : e);
-      return Response.json({ error: "bonds_failed" }, { status: 502 });
+      return Response.json({ error: "bonds_failed" }, { status: 502, headers: NO_STORE });
     }
-    return Response.json({ ok: true });
+    return Response.json({ ok: true }, { headers: NO_STORE });
   }
+
   const updates: Record<string, unknown> = {};
-  if (done !== undefined) updates.done = done;
-  if (is_public !== undefined) updates.is_public = is_public;
+  if (body.done !== undefined) {
+    if (typeof body.done !== "boolean") {
+      return Response.json({ error: "done must be a boolean" }, { status: 400, headers: NO_STORE });
+    }
+    updates.done = body.done;
+  }
+  if (body.is_public !== undefined) {
+    if (typeof body.is_public !== "boolean") {
+      return Response.json({ error: "is_public must be a boolean" }, { status: 400, headers: NO_STORE });
+    }
+    updates.is_public = body.is_public;
+  }
+  if (Object.keys(updates).length === 0) {
+    return Response.json({ error: "No valid fields to update" }, { status: 400, headers: NO_STORE });
+  }
+
   const { error } = await db.from("todos").update(updates).eq("id", id).eq("user_id", uid);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ ok: true });
+  if (error) return Response.json({ error: error.message }, { status: 500, headers: NO_STORE });
+  return Response.json({ ok: true }, { headers: NO_STORE });
 }
 
 export async function DELETE(req: Request) {
   const result = await requireUid();
   if (result instanceof Response) return result;
   const { uid } = result;
-  const { ids } = await req.json();
-  const { error } = await db.from("todos").delete().in("id", ids).eq("user_id", uid);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ ok: true });
+
+  let body: { ids?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
+  }
+
+  const parsed = validateTodoIds(body?.ids);
+  if (!parsed.ok) {
+    return Response.json({ error: parsed.error }, { status: 400, headers: NO_STORE });
+  }
+
+  const { error } = await db.from("todos").delete().in("id", parsed.ids).eq("user_id", uid);
+  if (error) return Response.json({ error: error.message }, { status: 500, headers: NO_STORE });
+  return Response.json({ ok: true }, { headers: NO_STORE });
 }
