@@ -32,8 +32,8 @@
 html, body, main {
   height: 100%;
   overflow: hidden;
-  background: #06060f;
-  color: #f0f0f8;
+  background: #0A0A09;
+  color: #F2EDE4;
   font-family: "JetBrains Mono", "Fira Code", monospace;
   -webkit-font-smoothing: antialiased;
 }
@@ -44,23 +44,23 @@ html, body, main {
   clip: rect(0,0,0,0); white-space: nowrap; border: 0;
 }
 
-::selection { background: rgba(150, 120, 255, 0.4); color: #fff; }
+::selection { background: rgba(255, 91, 18, 0.38); color: #F2EDE4; }
 
 /* ─── Glass utility ─────────────────────────────────────── */
 .glass {
-  background: rgba(14, 14, 20, 0.72);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 18px;
+  background: rgba(17, 16, 14, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: blur(24px) saturate(140%);
+  border: 1px solid rgba(242, 237, 228, 0.14);
+  border-radius: 10px;
 }
 
 .glass-sm {
-  background: rgba(14, 14, 20, 0.68);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
-  backdrop-filter: blur(16px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  border-radius: 12px;
+  background: rgba(17, 16, 14, 0.74);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  backdrop-filter: blur(16px) saturate(130%);
+  border: 1px solid rgba(242, 237, 228, 0.12);
+  border-radius: 8px;
 }
 
 /* ─── Clock ─────────────────────────────────────────────── */
@@ -84,8 +84,8 @@ html, body, main {
   font-size: clamp(5rem, 15vw, 10rem);
   font-weight: 200;
   letter-spacing: -0.03em;
-  color: rgba(255, 255, 255, 0.95);
-  text-shadow: 0 0 60px rgba(160, 120, 255, 0.25);
+  color: rgba(242, 237, 228, 0.96);
+  text-shadow: 0 0 60px rgba(255, 91, 18, 0.12);
 }
 
 .clock-sec {
