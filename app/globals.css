@@ -414,6 +414,56 @@ html, body, main {
   text-decoration: line-through;
 }
 
+.todo-item.is-pending {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.todo-item:focus-visible {
+  outline: 1px solid rgba(150,120,255,0.55);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.todo-add-input:disabled {
+  opacity: 0.5;
+}
+
+.todos-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.todos-status-warn {
+  font-size: 0.58rem;
+  color: rgba(251,191,36,0.76);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todos-retry-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 999px;
+  color: rgba(255,255,255,0.78);
+  font-family: inherit;
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.42rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.todos-retry-btn:hover {
+  background: rgba(255,255,255,0.12);
+  border-color: rgba(255,255,255,0.28);
+}
+
 .todo-check {
   width: 14px;
   height: 14px;
