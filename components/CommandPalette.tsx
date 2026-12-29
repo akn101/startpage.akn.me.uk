@@ -6,6 +6,12 @@ import { quickLinks, modules } from "@/lib/config";
 import { useTimeTracker, fmtDuration } from "@/context/TimeTrackerContext";
 import { useAuth } from "@/context/AuthContext";
 import { normalizeAlarmTime } from "@/lib/alarms";
+import {
+  dedupeSearchQueries,
+  parseSearchHistory,
+  prependUniqueSearchQuery,
+  validateSearchQuery,
+} from "@/lib/searches";
 
 function normalizeURL(input: string): string | null {
   const s = input.trim();
@@ -58,6 +64,21 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
   const suggestionsRef = useRef<string[]>([]);
   const [contacts, setContacts] = useState<SafeContact[]>([]);
   const contactsLoadedRef = useRef(false);
+  const searchesLoadedRef = useRef(false);
+  const searchesAbortRef = useRef<AbortController | null>(null);
+  const searchesSeqRef = useRef(0);
+
+  // Clear private search history and contacts on sign-out
+  useEffect(() => {
+    if (authenticated) return;
+    searchesAbortRef.current?.abort();
+    searchesSeqRef.current += 1;
+    searchesLoadedRef.current = false;
+    suggestionsRef.current = [];
+    setSuggestions([]);
+    contactsLoadedRef.current = false;
+    setContacts([]);
+  }, [authenticated]);
 
   useEffect(() => {
     const keyHandler = (e: KeyboardEvent) => {
@@ -83,23 +104,27 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
   // Load search history & safe contact summaries lazily when authenticated
   useEffect(() => {
     if (!authenticated || !open) return;
-    if (suggestionsRef.current.length === 0) {
-      fetch("/api/data/searches")
-        .then((r) => (r.ok ? r.json() : null))
+    if (!searchesLoadedRef.current) {
+      searchesLoadedRef.current = true;
+      searchesAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchesAbortRef.current = controller;
+      const seq = ++searchesSeqRef.current;
+      fetch("/api/data/searches", { cache: "no-store", signal: controller.signal })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("searches"))))
         .then((d) => {
-          if (!d?.searches) return;
-          const seen = new Set<string>();
-          const unique = (d.searches as { query: string }[])
-            .map((s) => s.query)
-            .filter((q) => { if (seen.has(q)) return false; seen.add(q); return true; });
-          suggestionsRef.current = unique;
+          if (seq !== searchesSeqRef.current) return;
+          suggestionsRef.current = dedupeSearchQueries(parseSearchHistory(d?.searches));
         })
-        .catch(() => {});
+        .catch((err) => {
+          if ((err as { name?: string })?.name === "AbortError") return;
+          if (seq === searchesSeqRef.current) searchesLoadedRef.current = false;
+        });
     }
     if (modules.people && !contactsLoadedRef.current) {
       contactsLoadedRef.current = true;
-      fetch("/api/integrations/people?days=30")
-        .then((r) => (r.ok ? r.json() : null))
+      fetch("/api/integrations/people?days=30", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("people"))))
         .then((d) => {
           if (Array.isArray(d?.contacts)) setContacts(d.contacts as SafeContact[]);
         })
@@ -113,13 +138,22 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const close = useCallback(() => {
+    if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
     setClosing(true);
     closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
       setOpen(false);
       setClosing(false);
       setInput("");
       setSuggestions([]);
     }, 180);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      searchesAbortRef.current?.abort();
+      if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -244,12 +278,21 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
     );
   }, [plainText, isCommand]);
 
-  const recordQuery = useCallback((query: string) => {
+  const recordQuery = useCallback((rawQuery: string) => {
     if (!authenticated) return;
-    fetch("/api/data/searches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query }) })
-      .then(() => {
-        if (!suggestionsRef.current.includes(query)) suggestionsRef.current = [query, ...suggestionsRef.current].slice(0, 200);
-      }).catch(() => {});
+    const validated = validateSearchQuery(rawQuery);
+    if (!validated.ok) return;
+    fetch("/api/data/searches", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: validated.query }),
+    })
+      .then((r) => {
+        if (r.ok) {
+          suggestionsRef.current = prependUniqueSearchQuery(suggestionsRef.current, validated.query);
+        }
+      })
+      .catch(() => {});
   }, [authenticated]);
 
   const handleNavigate = useCallback((url: string, query: string) => {
