@@ -2028,10 +2028,31 @@ html, body, main {
 .task-title.muted { color: rgba(255,255,255,0.56); }
 .task-deadline { font-size: 0.6rem; color: rgba(255,255,255,0.42); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .task-deadline.overdue { color: #f87171; }
+.project-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
 .project-status-warn {
   font-size: 0.58rem;
-  color: rgba(251,191,36,0.72);
+  color: rgba(251,191,36,0.78);
+  min-width: 0;
 }
+.project-retry-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 999px;
+  color: rgba(255,255,255,0.78);
+  font-family: inherit;
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.42rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+.project-retry-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.28); }
 .project-card-unmatched {
   background: rgba(255,255,255,0.02);
 }

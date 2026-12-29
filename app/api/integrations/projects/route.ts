@@ -1,5 +1,15 @@
-import { requireAuth } from "@/lib/auth";
-import { fetchTasksPayload } from "@/lib/notion-tasks";
+import { NO_STORE, requireAuth } from "@/lib/auth";
+import {
+  fetchTasksResult,
+  getNotionEnv,
+  isNotionTasksConfigured,
+  isPlainObject,
+  isSafeNotionId,
+  notionFetch,
+  validateProjectInput,
+  validateTaskInput,
+  VALID_STATUSES,
+} from "@/lib/notion-tasks";
 import { fetchLifeProjects, isLifeConfigured, lifePatch, lifePost, type LifeResult } from "@/lib/life-api";
 
 export const dynamic = "force-dynamic";
@@ -29,19 +39,6 @@ interface UnifiedTask {
 }
 
 const VALID_COLORS = new Set(["purple", "blue", "green", "orange", "red"]);
-const VALID_STATUSES = new Set(["Todo", "In Progress", "Done", "Active", "Paused", "Archived"]);
-
-function notionConfigured(): boolean {
-  return Boolean(
-    process.env.NOTION_TOKEN &&
-      process.env.NOTION_DATABASE_ID_PROJECTS &&
-      process.env.NOTION_DATABASE_ID_TASKS
-  );
-}
-
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-}
 
 function normalizeStatus(raw: unknown): string {
   const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
@@ -54,7 +51,7 @@ function normalizeLifeProjects(payload: unknown): { projects: UnifiedProject[]; 
   const projects: UnifiedProject[] = [];
   const tasks: UnifiedTask[] = [];
 
-  const rec = asRecord(payload);
+  const rec = isPlainObject(payload) ? payload : null;
   const rawProjects = Array.isArray(payload)
     ? payload
     : rec && Array.isArray(rec.projects)
@@ -65,8 +62,8 @@ function normalizeLifeProjects(payload: unknown): { projects: UnifiedProject[]; 
   const rawTasks = rec && Array.isArray(rec.tasks) ? rec.tasks : [];
 
   for (const item of rawProjects) {
-    const p = asRecord(item);
-    if (!p) continue;
+    if (!isPlainObject(item)) continue;
+    const p = item;
     const name = String(p.name ?? p.title ?? "").trim();
     if (!name) continue;
     const id = String(p.id ?? p.slug ?? p.uid ?? `dav-${name.toLowerCase().replace(/\s+/g, "-")}`);
@@ -84,8 +81,8 @@ function normalizeLifeProjects(payload: unknown): { projects: UnifiedProject[]; 
 
     if (Array.isArray(p.tasks)) {
       for (const nested of p.tasks) {
-        const t = asRecord(nested);
-        if (!t) continue;
+        if (!isPlainObject(nested)) continue;
+        const t = nested;
         const title = String(t.title ?? t.summary ?? t.name ?? "").trim();
         if (!title) continue;
         tasks.push({
@@ -104,8 +101,8 @@ function normalizeLifeProjects(payload: unknown): { projects: UnifiedProject[]; 
   }
 
   for (const item of rawTasks) {
-    const t = asRecord(item);
-    if (!t) continue;
+    if (!isPlainObject(item)) continue;
+    const t = item;
     const title = String(t.title ?? t.summary ?? t.name ?? "").trim();
     if (!title) continue;
     tasks.push({
@@ -130,13 +127,12 @@ export async function GET() {
 
   const lifeOn = isLifeConfigured();
   const [notionRes, lifeRes] = await Promise.allSettled([
-    fetchTasksPayload(true),
+    fetchTasksResult(true),
     lifeOn ? fetchLifeProjects() : Promise.resolve<LifeResult>({ configured: false, ok: false }),
   ]);
 
-  const notionOn = notionConfigured();
   const notionStatus: "ok" | "unconfigured" | "error" =
-    notionRes.status === "rejected" ? "error" : notionOn ? "ok" : "unconfigured";
+    notionRes.status === "fulfilled" ? notionRes.value.status : "error";
   const notionData =
     notionRes.status === "fulfilled" ? notionRes.value : { projects: [], tasks: [] };
 
@@ -196,7 +192,7 @@ export async function GET() {
       lifeStatus,
       notionStatus,
     },
-    { headers: { "Cache-Control": "no-store" } }
+    { headers: NO_STORE }
   );
 }
 
@@ -204,195 +200,215 @@ export async function POST(req: Request) {
   const denied = await requireAuth();
   if (denied) return denied;
 
-  let body: Record<string, unknown>;
+  let body: unknown;
   try {
-    body = (await req.json()) as Record<string, unknown>;
+    body = await req.json();
   } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+    return Response.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
+  }
+  if (!isPlainObject(body)) {
+    return Response.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
   }
 
   const type = body.type === "project" || body.type === "task" ? body.type : null;
-  const data = asRecord(body.data);
-  if (!type || !data) {
-    return Response.json({ error: "type ('project' | 'task') and data object are required" }, { status: 400 });
+  if (!type || !isPlainObject(body.data)) {
+    return Response.json(
+      { error: "type ('project' | 'task') and data object are required" },
+      { status: 400, headers: NO_STORE }
+    );
   }
 
+  const { projectsDb, tasksDb } = getNotionEnv();
+
   if (type === "project") {
-    const name = typeof data.name === "string" ? data.name.trim() : "";
-    if (!name || name.length > 160) {
-      return Response.json({ error: "Project name is required (1-160 chars)" }, { status: 400 });
+    const parsed = validateProjectInput(body.data);
+    if ("error" in parsed) {
+      return Response.json({ error: parsed.error }, { status: 400, headers: NO_STORE });
     }
-    const category = typeof data.category === "string" ? data.category.trim().slice(0, 48) : "Work";
-    const colorRaw = typeof data.color === "string" ? data.color.trim().toLowerCase() : "purple";
-    const color = VALID_COLORS.has(colorRaw) ? colorRaw : "purple";
-    const status = typeof data.status === "string" && VALID_STATUSES.has(data.status) ? data.status : "Active";
+    const category = parsed.category || "Work";
 
     if (isLifeConfigured()) {
       const res = await lifePost<{ id?: string; project?: { id?: string } }>("/life/projects", {
         type: "project",
-        name,
+        name: parsed.name,
         category,
-        color,
-        status,
+        color: parsed.color,
+        status: parsed.status,
         sync_caldav: true,
       });
       if (!res.ok) {
         return Response.json(
           { error: res.error ?? "Life API create project failed" },
-          { status: res.status && res.status >= 400 && res.status < 500 ? res.status : 502 }
+          { status: res.status && res.status >= 400 && res.status < 500 ? res.status : 502, headers: NO_STORE }
         );
       }
       const id = res.data?.id ?? res.data?.project?.id ?? `dav-${Date.now()}`;
-      return Response.json({ id, source: "dav", sync_caldav: true });
+      return Response.json({ id, source: "dav", sync_caldav: true }, { headers: NO_STORE });
     }
 
-    if (!notionConfigured()) {
+    if (!isNotionTasksConfigured()) {
       return Response.json(
         { configured: false, error: "Set LIFE_API_TOKEN or Notion credentials to create projects" },
-        { status: 503 }
+        { status: 503, headers: NO_STORE }
       );
     }
 
-    const createRes = await fetch("https://api.notion.com/v1/pages", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.NOTION_TOKEN}`,
-        "Notion-Version": "2022-06-28",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        parent: { database_id: process.env.NOTION_DATABASE_ID_PROJECTS },
+    let createRes: Response;
+    try {
+      createRes = await notionFetch("/pages", {
+        parent: { database_id: projectsDb },
         properties: {
-          Name: { title: [{ text: { content: name } }] },
-          Status: { select: { name: status } },
-          Color: { select: { name: color } },
-          is_public: { checkbox: Boolean(data.is_public) },
+          Name: { title: [{ text: { content: parsed.name } }] },
+          Status: { select: { name: parsed.status } },
+          Color: { select: { name: parsed.color } },
+          is_public: { checkbox: parsed.is_public },
           ...(category ? { Category: { select: { name: category } } } : {}),
         },
-      }),
-    });
-    if (!createRes.ok) {
-      return Response.json({ error: `Notion returned ${createRes.status}` }, { status: 502 });
+      }, "POST");
+    } catch {
+      return Response.json({ error: "Notion request failed" }, { status: 502, headers: NO_STORE });
     }
-    const created = (await createRes.json()) as { id?: string; url?: string };
-    return Response.json({ id: created.id, url: created.url ?? "", source: "notion" });
+
+    if (!createRes.ok) {
+      return Response.json(
+        { error: `Notion returned ${createRes.status}` },
+        { status: 502, headers: NO_STORE }
+      );
+    }
+    const created = (await createRes.json().catch(() => null)) as { id?: string; url?: string } | null;
+    if (!created || typeof created.id !== "string") {
+      return Response.json({ error: "Invalid Notion response" }, { status: 502, headers: NO_STORE });
+    }
+    return Response.json({ id: created.id, url: created.url ?? "", source: "notion" }, { headers: NO_STORE });
   }
 
   // type === "task"
-  const title = typeof data.title === "string" ? data.title.trim() : "";
-  if (!title || title.length > 240) {
-    return Response.json({ error: "Task title is required (1-240 chars)" }, { status: 400 });
+  const parsed = validateTaskInput(body.data);
+  if ("error" in parsed) {
+    return Response.json({ error: parsed.error }, { status: 400, headers: NO_STORE });
   }
-  const project = typeof data.project === "string" ? data.project.trim().slice(0, 160) : "";
-  const priority = typeof data.priority === "string" ? data.priority.trim().slice(0, 32) : "Medium";
-  const status = typeof data.status === "string" && VALID_STATUSES.has(data.status) ? data.status : "Todo";
-  const deadline = typeof data.deadline === "string" && data.deadline.trim() ? data.deadline.trim() : null;
 
   if (isLifeConfigured()) {
     const res = await lifePost<{ id?: string; task?: { id?: string } }>("/life/projects", {
       type: "task",
-      title,
-      project,
-      priority,
-      status,
-      ...(deadline ? { deadline } : {}),
+      title: parsed.title,
+      project: parsed.project,
+      priority: parsed.priority,
+      status: parsed.status,
+      ...(parsed.deadline ? { deadline: parsed.deadline } : {}),
       sync_caldav: true,
     });
     if (!res.ok) {
       return Response.json(
         { error: res.error ?? "Life API create task failed" },
-        { status: res.status && res.status >= 400 && res.status < 500 ? res.status : 502 }
+        { status: res.status && res.status >= 400 && res.status < 500 ? res.status : 502, headers: NO_STORE }
       );
     }
     const id = res.data?.id ?? res.data?.task?.id ?? `dav-task-${Date.now()}`;
-    return Response.json({ id, source: "dav", sync_caldav: true });
+    return Response.json({ id, source: "dav", sync_caldav: true }, { headers: NO_STORE });
   }
 
-  if (!notionConfigured()) {
+  if (!isNotionTasksConfigured()) {
     return Response.json(
       { configured: false, error: "Set LIFE_API_TOKEN or Notion credentials to create tasks" },
-      { status: 503 }
+      { status: 503, headers: NO_STORE }
     );
   }
 
-  const createRes = await fetch("https://api.notion.com/v1/pages", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${process.env.NOTION_TOKEN}`,
-      "Notion-Version": "2022-06-28",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      parent: { database_id: process.env.NOTION_DATABASE_ID_TASKS },
+  let createRes: Response;
+  try {
+    createRes = await notionFetch("/pages", {
+      parent: { database_id: tasksDb },
       properties: {
-        Title: { title: [{ text: { content: title } }] },
-        Status: { select: { name: status } },
-        Priority: { select: { name: priority } },
-        Project: { rich_text: [{ text: { content: project } }] },
-        is_public: { checkbox: Boolean(data.is_public) },
-        ...(deadline ? { Deadline: { date: { start: deadline } } } : {}),
+        Title: { title: [{ text: { content: parsed.title } }] },
+        Status: { select: { name: parsed.status } },
+        Priority: { select: { name: parsed.priority } },
+        Project: { rich_text: [{ text: { content: parsed.project } }] },
+        is_public: { checkbox: parsed.is_public },
+        ...(parsed.deadline ? { Deadline: { date: { start: parsed.deadline } } } : {}),
       },
-    }),
-  });
-  if (!createRes.ok) {
-    return Response.json({ error: `Notion returned ${createRes.status}` }, { status: 502 });
+    }, "POST");
+  } catch {
+    return Response.json({ error: "Notion request failed" }, { status: 502, headers: NO_STORE });
   }
-  const created = (await createRes.json()) as { id?: string; url?: string };
-  return Response.json({ id: created.id, url: created.url ?? "", source: "notion" });
+
+  if (!createRes.ok) {
+    return Response.json(
+      { error: `Notion returned ${createRes.status}` },
+      { status: 502, headers: NO_STORE }
+    );
+  }
+  const created = (await createRes.json().catch(() => null)) as { id?: string; url?: string } | null;
+  if (!created || typeof created.id !== "string") {
+    return Response.json({ error: "Invalid Notion response" }, { status: 502, headers: NO_STORE });
+  }
+  return Response.json({ id: created.id, url: created.url ?? "", source: "notion" }, { headers: NO_STORE });
 }
 
 export async function PATCH(req: Request) {
   const denied = await requireAuth();
   if (denied) return denied;
 
-  let body: Record<string, unknown>;
+  let body: unknown;
   try {
-    body = (await req.json()) as Record<string, unknown>;
+    body = await req.json();
   } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+    return Response.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
+  }
+  if (!isPlainObject(body)) {
+    return Response.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
   }
 
-  const id = typeof body.id === "string" ? body.id.trim() : "";
+  const rawId = typeof body.id === "string" ? body.id.trim() : "";
   const status = typeof body.status === "string" ? body.status.trim() : "";
   const source = body.source === "dav" ? "dav" : body.source === "notion" ? "notion" : null;
 
-  if (!id || !status || !VALID_STATUSES.has(status)) {
-    return Response.json({ error: "Valid id and status are required" }, { status: 400 });
+  if (!rawId || !status || !VALID_STATUSES.has(status)) {
+    return Response.json({ error: "Valid id and status are required" }, { status: 400, headers: NO_STORE });
   }
 
   if (source === "dav" || (!source && isLifeConfigured())) {
-    const res = await lifePatch("/life/projects", { id, status, sync_caldav: true });
+    const res = await lifePatch("/life/projects", { id: rawId, status, sync_caldav: true });
     if (!res.ok) {
       return Response.json(
         { error: res.error ?? "Life API task update failed" },
-        { status: res.status && res.status >= 400 && res.status < 500 ? res.status : 502 }
+        { status: res.status && res.status >= 400 && res.status < 500 ? res.status : 502, headers: NO_STORE }
       );
     }
-    return Response.json({ ok: true, id, status, source: "dav" });
+    return Response.json({ ok: true, id: rawId, status, source: "dav" }, { headers: NO_STORE });
   }
 
-  if (!notionConfigured()) {
+  if (!isSafeNotionId(rawId)) {
+    return Response.json({ error: "Valid id is required" }, { status: 400, headers: NO_STORE });
+  }
+
+  if (!isNotionTasksConfigured()) {
     return Response.json(
       { configured: false, error: "Notion credentials not configured" },
-      { status: 503 }
+      { status: 503, headers: NO_STORE }
     );
   }
 
-  const res = await fetch(`https://api.notion.com/v1/pages/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    headers: {
-      Authorization: `Bearer ${process.env.NOTION_TOKEN}`,
-      "Notion-Version": "2022-06-28",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      properties: { Status: { select: { name: status } } },
-    }),
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    return Response.json({ error: `Notion returned ${res.status}` }, { status: 502 });
+  let res: Response;
+  try {
+    res = await notionFetch(
+      `/pages/${encodeURIComponent(rawId)}`,
+      { properties: { Status: { select: { name: status } } } },
+      "PATCH"
+    );
+  } catch {
+    return Response.json({ error: "Notion request failed" }, { status: 502, headers: NO_STORE });
   }
-  const updated = (await res.json()) as { id?: string };
-  return Response.json({ ok: true, id: updated.id ?? id, status, source: "notion" });
+
+  if (!res.ok) {
+    return Response.json(
+      { error: `Notion returned ${res.status}` },
+      { status: 502, headers: NO_STORE }
+    );
+  }
+  const updated = (await res.json().catch(() => null)) as { id?: string } | null;
+  return Response.json(
+    { ok: true, id: updated?.id ?? rawId, status, source: "notion" },
+    { headers: NO_STORE }
+  );
 }
