@@ -13,10 +13,14 @@ beforeEach(() => {
 const ART = "data:image/jpeg;base64,AAAA";
 
 describe("aknClient music relay", () => {
-  it("rejects a PUT without the aknClient key", async () => {
+  it("rejects a PUT without the aknClient key and rejects null JSON body", async () => {
     const { PUT } = await import("@/app/api/aknclient/music/state/route");
     const r = await PUT(json("/api/aknclient/music/state", "PUT", { state: null }, "wrong"));
     expect(r.status).toBe(401);
+    expect(r.headers.get("cache-control")).toBe("no-store, private");
+    const bad = await PUT(json("/api/aknclient/music/state", "PUT", null));
+    expect(bad.status).toBe(400);
+    expect(bad.headers.get("cache-control")).toBe("no-store, private");
   });
 
   it("stores state and artwork; omitted artwork keeps it, empty clears it", async () => {

@@ -1,7 +1,10 @@
-import { authorizeAknclient } from "@/lib/aknclient-auth";
+import { AKNCLIENT_NO_STORE, authorizeAknclient, readJsonObject } from "@/lib/aknclient-auth";
 import { fetchReminders, createReminder, toggleReminder } from "@/lib/caldav";
 
 export const dynamic = "force-dynamic";
+
+const MAX_REMINDER_SUMMARY_LEN = 500;
+const MAX_REMINDER_NOTES_LEN = 4000;
 
 export async function GET(req: Request) {
   const denied = authorizeAknclient(req);
@@ -13,32 +16,49 @@ export async function GET(req: Request) {
   const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 1), 250) : 100;
 
   const { status, body } = await fetchReminders({ includeCompleted, limit });
-  return Response.json(body, { status });
+  return Response.json(body, { status, headers: AKNCLIENT_NO_STORE });
 }
 
 export async function POST(req: Request) {
   const denied = authorizeAknclient(req);
   if (denied) return denied;
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await req.json()) as Record<string, unknown>;
-  } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  const body = await readJsonObject(req);
+  if (body instanceof Response) return body;
+
+  if (typeof body.summary !== "string" || !body.summary.trim()) {
+    return Response.json({ error: "summary is required" }, { status: 400, headers: AKNCLIENT_NO_STORE });
+  }
+  if (body.summary.trim().length > MAX_REMINDER_SUMMARY_LEN) {
+    return Response.json(
+      { error: `summary must be at most ${MAX_REMINDER_SUMMARY_LEN} chars` },
+      { status: 400, headers: AKNCLIENT_NO_STORE },
+    );
+  }
+  if (body.notes !== undefined && body.notes !== null && typeof body.notes !== "string") {
+    return Response.json({ error: "notes must be a string or null" }, { status: 400, headers: AKNCLIENT_NO_STORE });
+  }
+  if (typeof body.notes === "string" && body.notes.length > MAX_REMINDER_NOTES_LEN) {
+    return Response.json(
+      { error: `notes must be at most ${MAX_REMINDER_NOTES_LEN} chars` },
+      { status: 400, headers: AKNCLIENT_NO_STORE },
+    );
   }
 
-  if (typeof body?.summary !== "string" || !body.summary.trim()) {
-    return Response.json({ error: "summary is required" }, { status: 400 });
-  }
-
-  const priority =
-    body.priority === undefined || body.priority === null
-      ? null
-      : typeof body.priority === "number" && Number.isFinite(body.priority)
-        ? body.priority
-        : NaN;
-  if (Number.isNaN(priority)) {
-    return Response.json({ error: "priority must be a number" }, { status: 400 });
+  let priority: number | null = null;
+  if (body.priority !== undefined && body.priority !== null) {
+    if (
+      typeof body.priority !== "number" ||
+      !Number.isInteger(body.priority) ||
+      body.priority < 0 ||
+      body.priority > 9
+    ) {
+      return Response.json(
+        { error: "priority must be an integer between 0 and 9" },
+        { status: 400, headers: AKNCLIENT_NO_STORE },
+      );
+    }
+    priority = body.priority;
   }
 
   const result = await createReminder({
@@ -50,24 +70,23 @@ export async function POST(req: Request) {
   });
 
   if (!result.ok) {
-    return Response.json({ error: result.error }, { status: result.status });
+    return Response.json({ error: result.error }, { status: result.status, headers: AKNCLIENT_NO_STORE });
   }
-  return Response.json({ reminder: result.reminder }, { status: result.status });
+  return Response.json({ reminder: result.reminder }, { status: result.status, headers: AKNCLIENT_NO_STORE });
 }
 
 export async function PATCH(req: Request) {
   const denied = authorizeAknclient(req);
   if (denied) return denied;
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await req.json()) as Record<string, unknown>;
-  } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
-  }
+  const body = await readJsonObject(req);
+  if (body instanceof Response) return body;
 
-  if (typeof body?.href !== "string" || !body.href.trim() || typeof body?.completed !== "boolean") {
-    return Response.json({ error: "href (string) and completed (boolean) are required" }, { status: 400 });
+  if (typeof body.href !== "string" || !body.href.trim() || typeof body.completed !== "boolean") {
+    return Response.json(
+      { error: "href (string) and completed (boolean) are required" },
+      { status: 400, headers: AKNCLIENT_NO_STORE },
+    );
   }
 
   const result = await toggleReminder({
@@ -77,7 +96,7 @@ export async function PATCH(req: Request) {
   });
 
   if (!result.ok) {
-    return Response.json({ error: result.error }, { status: result.status });
+    return Response.json({ error: result.error }, { status: result.status, headers: AKNCLIENT_NO_STORE });
   }
-  return Response.json({ reminder: result.reminder }, { status: result.status });
+  return Response.json({ reminder: result.reminder }, { status: result.status, headers: AKNCLIENT_NO_STORE });
 }

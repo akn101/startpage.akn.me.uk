@@ -1,17 +1,31 @@
-import { authorizeAknclient } from "@/lib/aknclient-auth";
+import { AKNCLIENT_NO_STORE, authorizeAknclient, readJsonObject } from "@/lib/aknclient-auth";
 import { storeNotification } from "@/lib/notify";
 
 export const dynamic = "force-dynamic";
 
+const MAX_NOTIFY_TITLE_LEN = 200;
+const MAX_NOTIFY_BODY_LEN = 2000;
+
 export async function POST(req: Request) {
   const denied = authorizeAknclient(req);
   if (denied) return denied;
-  let body: { title?: string; body?: string };
-  try { body = await req.json(); } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
-  if (!body.title || !body.body) {
-    return Response.json({ error: "title and body are required" }, { status: 400 });
+  const body = await readJsonObject(req);
+  if (body instanceof Response) return body;
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const message = typeof body.body === "string" ? body.body.trim() : "";
+  if (!title || !message) {
+    return Response.json(
+      { error: "title and body are required" },
+      { status: 400, headers: AKNCLIENT_NO_STORE },
+    );
   }
-  const { data, error } = await storeNotification({ title: body.title, body: body.body, source: "aknclient" });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ ok: true, id: data.id });
+  if (title.length > MAX_NOTIFY_TITLE_LEN || message.length > MAX_NOTIFY_BODY_LEN) {
+    return Response.json(
+      { error: `title (max ${MAX_NOTIFY_TITLE_LEN}) or body (max ${MAX_NOTIFY_BODY_LEN}) is too long` },
+      { status: 400, headers: AKNCLIENT_NO_STORE },
+    );
+  }
+  const { data, error } = await storeNotification({ title, body: message, source: "aknclient" });
+  if (error) return Response.json({ error: error.message }, { status: 500, headers: AKNCLIENT_NO_STORE });
+  return Response.json({ ok: true, id: data.id }, { headers: AKNCLIENT_NO_STORE });
 }
