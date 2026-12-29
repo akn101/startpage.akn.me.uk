@@ -1778,10 +1778,83 @@ html, body, main {
   transition: opacity 0.2s ease, background 0.15s ease;
 }
 .photo-widget-bleed:hover .photo-nav,
-.photo-frame:hover .photo-nav { opacity: 1; }
+.photo-widget-bleed:focus-within .photo-nav,
+.photo-frame:hover .photo-nav,
+.photo-frame:focus-within .photo-nav,
+.photo-nav:focus-visible { opacity: 1; }
 .photo-nav:hover { background: rgba(10, 11, 16, 0.82); }
+.photo-nav:focus-visible,
+.photo-widget-bleed:focus-visible {
+  outline: 1px solid rgba(255, 91, 18, 0.65);
+  outline-offset: -2px;
+}
 .photo-nav.prev { left: 0.45rem; border-radius: 8px; }
 .photo-nav.next { right: 0.45rem; border-radius: 8px; }
+
+@media (hover: none) {
+  .photo-nav { opacity: 0.78; }
+}
+
+.photo-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+}
+
+.photo-overlay-status {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin: 0 0.75rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 6px;
+  background: rgba(17, 16, 14, 0.84);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.photo-broken {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  padding: 1rem;
+  background: rgba(17, 16, 14, 0.88);
+}
+
+.photo-status-warn {
+  font-size: 0.58rem;
+  color: rgba(251, 191, 36, 0.82);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-retry-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  color: rgba(242, 237, 228, 0.86);
+  font-family: inherit;
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  padding: 0.14rem 0.5rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+.photo-retry-btn:hover { background: rgba(255, 91, 18, 0.18); border-color: rgba(255, 91, 18, 0.45); }
+.photo-retry-btn:focus-visible { outline: 1px solid rgba(255, 91, 18, 0.7); outline-offset: 1px; }
 
 .photo-caption {
   font-size: 0.62rem;
