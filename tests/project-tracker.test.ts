@@ -16,8 +16,9 @@ import {
 
 let mockAuthed = false;
 vi.mock("@/lib/auth", () => ({
+  NO_STORE: { "Cache-Control": "no-store, private" },
   requireAuth: async () =>
-    mockAuthed ? null : Response.json({ error: "Unauthorized" }, { status: 401 }),
+    mockAuthed ? null : Response.json({ error: "Unauthorized" }, { status: 401, headers: { "Cache-Control": "no-store, private" } }),
   isAuthenticated: async () => mockAuthed,
 }));
 
@@ -137,7 +138,7 @@ describe("/api/integrations/projects GET resilience and cache headers", () => {
     const { GET } = await import("@/app/api/integrations/projects/route");
     const res = await GET();
     expect(res.status).toBe(200);
-    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("cache-control")).toBe("no-store, private");
     expect(await res.json()).toMatchObject({
       projects: [],
       tasks: [],

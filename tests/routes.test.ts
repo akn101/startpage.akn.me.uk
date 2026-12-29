@@ -145,6 +145,7 @@ describe("tasks", () => {
       },
     });
     vi.stubGlobal("fetch", vi.fn(async (u: string) => ({
+      ok: true,
       json: async () => u.includes("/databases/p/")
         ? { results: [page("proj-private", false, "Name")] }
         : { results: [page("task-private", false, "Title")] },

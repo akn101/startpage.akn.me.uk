@@ -91,6 +91,7 @@ export default function ProjectTracker() {
 
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const taskSeqRef = useRef<Map<string, number>>(new Map());
   const removalTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -102,23 +103,47 @@ export default function ProjectTracker() {
     }
   }, []);
 
+  const clearPrivateState = useCallback(() => {
+    removalTimersRef.current.forEach((timerId) => clearTimeout(timerId));
+    removalTimersRef.current.clear();
+    setProjects([]);
+    setTasks([]);
+    setTimeMap({});
+    setUpstreamWarning(null);
+    setAddingTask(null);
+    setAddingProject(false);
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     const timersMap = removalTimersRef.current;
     return () => {
       mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
       timersMap.forEach((timerId) => clearTimeout(timerId));
       timersMap.clear();
     };
   }, []);
 
   const load = useCallback(async () => {
+    abortRef.current?.abort();
     const seq = ++loadSeqRef.current;
-    const endpoint = authenticated ? "/api/integrations/projects" : "/api/tasks";
+
+    if (!authenticated) {
+      abortRef.current = null;
+      clearPrivateState();
+      setErrorMsg(null);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     const [projRes, sessRes] = await Promise.allSettled([
-      fetch(endpoint, { cache: "no-store" }),
-      fetch("/api/data/sessions", { cache: "no-store" }),
+      fetch("/api/integrations/projects", { cache: "no-store", signal: controller.signal }),
+      fetch("/api/data/sessions", { cache: "no-store", signal: controller.signal }),
     ]);
 
     if (!mountedRef.current || seq !== loadSeqRef.current) return;
@@ -140,6 +165,15 @@ export default function ProjectTracker() {
       } else {
         setErrorMsg("Could not read projects response");
       }
+    } else if (projRes.status === "fulfilled" && (projRes.value.status === 401 || projRes.value.status === 423)) {
+      clearPrivateState();
+      setErrorMsg(
+        projRes.value.status === 423
+          ? "Unlock PIN to view projects"
+          : "Sign in to view projects and tasks"
+      );
+    } else if (projRes.status === "rejected" && (projRes.reason as { name?: string })?.name === "AbortError") {
+      return;
     } else {
       const statusCode = projRes.status === "fulfilled" ? projRes.value.status : null;
       setErrorMsg(
@@ -156,14 +190,23 @@ export default function ProjectTracker() {
     }
 
     setLoading(false);
-  }, [authenticated]);
+  }, [authenticated, clearPrivateState]);
 
   useEffect(() => {
+    if (!authenticated) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      loadSeqRef.current += 1;
+      clearPrivateState();
+      setErrorMsg(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     load();
     window.addEventListener("refreshData", load);
     return () => window.removeEventListener("refreshData", load);
-  }, [load]);
+  }, [authenticated, clearPrivateState, load]);
 
   const cycleTaskStatus = async (task: TaskItem, reverse = false) => {
     const key = taskKey(task);
@@ -323,6 +366,15 @@ export default function ProjectTracker() {
     );
   };
 
+  if (!authenticated) {
+    return (
+      <div className="project-tracker glass-sm feed-widget">
+        <div className="feed-widget-header">Projects</div>
+        <div className="feed-empty">Sign in to view projects and tasks</div>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="project-tracker glass-sm feed-widget">
@@ -419,8 +471,22 @@ export default function ProjectTracker() {
         </div>
       )}
 
-      {errorMsg && <div className="feed-error">{errorMsg}</div>}
-      {upstreamWarning && <div className="project-status-warn">{upstreamWarning}</div>}
+      {errorMsg && (
+        <div className="project-status-row">
+          <div className="feed-error">{errorMsg}</div>
+          <button type="button" className="project-retry-btn" onClick={load}>
+            Retry
+          </button>
+        </div>
+      )}
+      {upstreamWarning && (
+        <div className="project-status-row">
+          <div className="project-status-warn">{upstreamWarning}</div>
+          <button type="button" className="project-retry-btn" onClick={load}>
+            Retry
+          </button>
+        </div>
+      )}
 
       <div className="feed-scroll project-list">
         {filtered.length === 0 && unmatchedTasks.length === 0 && !addingProject && (
