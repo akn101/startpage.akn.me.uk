@@ -41,7 +41,9 @@ export default function PinGate({
 }
 
 /** fetch() helper: returns { status, data }, so callers can spot 423. */
-export async function fetchSensitive<T>(url: string): Promise<{ status: number; data: T | null }> {
-  const r = await fetch(url, { cache: "no-store" });
-  return { status: r.status, data: r.ok ? ((await r.json()) as T) : null };
+export async function fetchSensitive<T>(url: string, signal?: AbortSignal): Promise<{ status: number; data: T | null }> {
+  const r = await fetch(url, { cache: "no-store", signal });
+  if (!r.ok) return { status: r.status, data: null };
+  const data = (await r.json().catch(() => null)) as T | null;
+  return { status: r.status, data };
 }

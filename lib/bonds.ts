@@ -61,28 +61,54 @@ type RawReminder = {
 const personName = (c: { first_name?: string; last_name?: string; name?: string }) =>
   c.name || [c.first_name, c.last_name].filter(Boolean).join(" ");
 
+function isValidMonthDay(month: number, day: number, year?: number | null): boolean {
+  if (!Number.isInteger(month) || !Number.isInteger(day) || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const checkYear = year != null && Number.isInteger(year) ? year : 2000;
+  const d = new Date(Date.UTC(checkYear, month - 1, day));
+  return d.getUTCFullYear() === checkYear && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
+
 export function mapTasks(raw: RawTask[] | null): BondsTask[] {
-  return (raw ?? [])
-    .filter((t) => !t.completed)
-    .map((t) => ({ id: t.id, label: t.label, due_at: t.due_at, people: (t.contacts ?? []).map(personName).filter(Boolean) }))
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((t) => t && typeof t.id === "number" && Number.isFinite(t.id) && typeof t.label === "string" && !t.completed)
+    .map((t) => ({
+      id: t.id,
+      label: t.label,
+      due_at: typeof t.due_at === "string" ? t.due_at : null,
+      people: Array.isArray(t.contacts) ? t.contacts.filter(Boolean).map(personName).filter(Boolean) : [],
+    }))
     .sort((a, b) => (a.due_at ?? "9").localeCompare(b.due_at ?? "9"));
 }
 
 /** Next occurrence of a reminder's day/month (yearly/one-time) from now, as YYYY-MM-DD. */
 export function nextDate(r: Pick<RawReminder, "day" | "month" | "year" | "type">, now = new Date()): string | null {
-  if (!r.day || !r.month) return null;
+  if (r.day == null || r.month == null || !isValidMonthDay(r.month, r.day)) return null;
   const pad = (n: number) => String(n).padStart(2, "0");
-  if (r.type === "one_time" && r.year) return `${r.year}-${pad(r.month)}-${pad(r.day)}`;
+  if (r.type === "one_time") {
+    if (!r.year || !isValidMonthDay(r.month, r.day, r.year)) return null;
+    return `${r.year}-${pad(r.month)}-${pad(r.day)}`;
+  }
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   let y = now.getUTCFullYear();
-  const thisYear = Date.UTC(y, r.month - 1, r.day);
-  if (thisYear < Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) y += 1;
-  return `${y}-${pad(r.month)}-${pad(r.day)}`;
+  for (let i = 0; i < 8; i += 1) {
+    if (isValidMonthDay(r.month, r.day, y)) {
+      const candidate = Date.UTC(y, r.month - 1, r.day);
+      if (candidate >= todayUtc) return `${y}-${pad(r.month)}-${pad(r.day)}`;
+    }
+    y += 1;
+  }
+  return null;
 }
 
 export function mapReminders(raw: RawReminder[] | null, now = new Date(), withinDays = 30): BondsReminder[] {
+  if (!Array.isArray(raw)) return [];
   const until = new Date(now.getTime() + withinDays * 86_400_000).toISOString().slice(0, 10);
   const today = now.toISOString().slice(0, 10);
-  return (raw ?? [])
+  return raw
+    .filter((r) => r && typeof r.id === "number" && Number.isFinite(r.id) && typeof r.label === "string")
     .map((r) => ({
       id: r.id, label: r.label, contact_id: r.contact_id, type: r.type,
       person: [r.contact_first_name, r.contact_last_name].filter(Boolean).join(" "),
@@ -98,6 +124,7 @@ export async function bondsSnapshot(): Promise<{ tasks: BondsTask[]; reminders: 
     const [tasks, reminders] = await Promise.all([get<RawTask[]>("/tasks"), get<RawReminder[]>("/reminders")]);
     return { tasks: mapTasks(tasks).slice(0, 20), reminders: mapReminders(reminders).slice(0, 20) };
   } catch (e) {
-    return { tasks: [], reminders: [], error: e instanceof Error ? e.message.replace(/Bearer\s+\S+/g, "") : "bonds error" };
+    const rawMsg = e instanceof Error ? e.message.replace(/Bearer\s+\S+/g, "").trim() : "bonds error";
+    return { tasks: [], reminders: [], error: (rawMsg || "bonds error").slice(0, 160) };
   }
 }
