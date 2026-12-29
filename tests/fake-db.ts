@@ -23,17 +23,19 @@ export class FakeDb {
 class Query {
   private filters: Filter[] = [];
   private op: "select" | "insert" | "upsert" | "update" | "delete" = "select";
-  private payload: any; private opts: any; private returning = false; private mode: "one" | "maybe" | null = null; private maxRows: number | null = null;
+  private payload: any; private opts: any; private returning = false; private mode: "one" | "maybe" | null = null; private maxRows: number | null = null; private sliceRange: [number, number] | null = null;
   constructor(private db: FakeDb, private table: string) {}
 
   select(_cols?: string) { this.returning = true; return this; }
   order() { return this; }
   limit(n: number) { this.maxRows = n; return this; }
+  range(from: number, to: number) { this.sliceRange = [from, to]; return this; }
   insert(v: any) { this.op = "insert"; this.payload = v; return this; }
   upsert(v: any[], opts: any) { this.op = "upsert"; this.payload = v; this.opts = opts; return this; }
   update(v: any) { this.op = "update"; this.payload = v; return this; }
   delete() { this.op = "delete"; return this; }
   eq(c: string, v: any) { this.filters.push((r) => r[c] === v); return this; }
+  in(c: string, vals: any[]) { this.filters.push((r) => vals.includes(r[c])); return this; }
   gte(c: string, v: string) { this.filters.push((r) => Date.parse(r[c]) >= Date.parse(v)); return this; }
   lt(c: string, v: string) { this.filters.push((r) => Date.parse(r[c]) < Date.parse(v)); return this; }
   not(c: string, op: string, v: string) {
@@ -69,6 +71,7 @@ class Query {
       this.db.tables[this.table] = rows.filter((r) => !out.includes(r));
     }
     let data = this.returning || this.op === "select" ? out : null;
+    if (data && this.sliceRange !== null) data = data.slice(this.sliceRange[0], this.sliceRange[1] + 1);
     if (data && this.maxRows !== null) data = data.slice(0, this.maxRows);
     if (this.mode) {
       if (data && data.length) return { data: data[0], error: null };

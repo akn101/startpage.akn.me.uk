@@ -76,10 +76,26 @@ describe("401 enforcement on new private routes", () => {
     expect((await PATCH(noKey("PATCH", { href: "/a", completed: true }))).status).toBe(401);
     expect((await PATCH(badKey("PATCH", { href: "/a", completed: true }))).status).toBe(401);
 
-    // Valid key returns unconfigured shape cleanly
+    // Valid key returns unconfigured shape cleanly with no-store
     const ok = await GET(authed(url));
     expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("no-store, private");
     expect(await ok.json()).toEqual({ reminders: [], status: "unconfigured" });
+
+    // Rejects non-object JSON, out-of-range priority, and oversized summary/notes
+    for (const payload of [
+      null,
+      { summary: "x".repeat(501) },
+      { summary: "ok", priority: 10 },
+      { summary: "ok", priority: 1.5 },
+      { summary: "ok", notes: "n".repeat(4001) },
+      { summary: "ok", notes: 123 },
+    ]) {
+      const bad = await POST(json(url, "POST", payload));
+      expect(bad.status).toBe(400);
+      expect(bad.headers.get("cache-control")).toBe("no-store, private");
+    }
+    expect((await PATCH(json(url, "PATCH", null))).status).toBe(400);
 
     // Missing env var -> 503
     delete process.env.AKNCLIENT_API_KEY;

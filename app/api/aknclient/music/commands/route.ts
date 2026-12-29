@@ -1,4 +1,4 @@
-import { authorizeAknclient } from "@/lib/aknclient-auth";
+import { AKNCLIENT_NO_STORE, authorizeAknclient } from "@/lib/aknclient-auth";
 import { claim } from "@/lib/mac-music";
 
 export const dynamic = "force-dynamic";
@@ -14,10 +14,12 @@ export async function GET(req: Request) {
   try {
     for (;;) {
       const commands = await claim();
-      if (commands.length || Date.now() >= until || req.signal?.aborted) return Response.json({ commands });
+      if (commands.length || Date.now() >= until || req.signal?.aborted) {
+        return Response.json({ commands }, { headers: AKNCLIENT_NO_STORE });
+      }
       await new Promise((r) => setTimeout(r, 400));
     }
   } catch (e) {
-    return Response.json({ error: (e as Error).message }, { status: 500 });
+    return Response.json({ error: (e as Error).message }, { status: 500, headers: AKNCLIENT_NO_STORE });
   }
 }

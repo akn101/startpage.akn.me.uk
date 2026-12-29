@@ -27,13 +27,54 @@ describe("worklog", () => {
   });
   it("400 on bad body", async () => {
     const { POST } = await load("@/app/api/aknclient/worklog/route");
-    expect((await POST(json(url, "POST", { blocks: [{ id: "a" }] }))).status).toBe(400);
-    expect((await POST(json(url, "POST", { blocks: [], range: { from: "2026-01-02", to: "2026-01-01" } }))).status).toBe(400);
+    const badPayloads: unknown[] = [
+      null,
+      [],
+      { blocks: [{ id: "a" }] },
+      { blocks: [null] },
+      { blocks: [block("   ", "2026-11-02T09:00:00Z")] },
+      { blocks: [block("x".repeat(257), "2026-11-02T09:00:00Z")] },
+      { blocks: [block("a", "2026-11-02T09:00:00Z", { label: "l".repeat(501) })] },
+      { blocks: [block("a", "2026-11-02T09:00:00Z", { project: "p".repeat(161) })] },
+      { blocks: [block("a", "1")] },
+      { blocks: [block("a", "2026-02-31T09:00:00Z")] },
+      { blocks: [block("a", "2026-02-29T09:00:00Z")] },
+      { blocks: [block("a", "2026-11-02T10:00:00Z", { ended_at: "2026-11-02T09:00:00Z" })] },
+      { blocks: [block("a", "2026-11-02T09:00:00Z", { duration_s: 7 * 86400 + 1 })] },
+      { blocks: [], range: "bad" },
+      { blocks: [], range: { from: "2026-01-02", to: "2026-01-01" } },
+      { blocks: [], range: { from: "2026-02-30", to: "2026-03-01" } },
+    ];
+    for (const payload of badPayloads) {
+      const res = await POST(json(url, "POST", payload));
+      expect(res.status).toBe(400);
+      expect(res.headers.get("cache-control")).toBe("no-store, private");
+    }
+  });
+  it("normalizes timezone-offset timestamps and trims id", async () => {
+    const { POST } = await load("@/app/api/aknclient/worklog/route");
+    const res = await POST(json(url, "POST", {
+      blocks: [block(" blk-1 ", "2026-11-02T17:00:00+08:00", {
+        ended_at: "2026-11-02T18:00:00+08:00",
+        duration_s: 3600,
+        project: "Auracare",
+      })],
+    }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store, private");
+    expect(fake.rows("time_sessions")[0]).toMatchObject({
+      external_id: "blk-1",
+      started_at: "2026-11-02T09:00:00.000Z",
+      ended_at: "2026-11-02T10:00:00.000Z",
+      duration_s: 3600,
+      project: "Auracare",
+    });
   });
   it("happy path stores private owner rows", async () => {
     const { POST } = await load("@/app/api/aknclient/worklog/route");
     const res = await POST(json(url, "POST", { blocks: [block("a", "2026-11-02T09:00:00Z", { project: "Slate" })] }));
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store, private");
     expect(await res.json()).toEqual({ upserted: 1, deleted: 0 });
     expect(fake.rows("time_sessions")[0]).toMatchObject({
       source: "aknclient", external_id: "a", is_public: false, user_id: OWNER, project: "Slate", duration_s: 60,
@@ -79,14 +120,37 @@ describe("worklog", () => {
     expect(await res.json()).toEqual({ upserted: 0, deleted: 1 });
     expect(fake.rows("time_sessions").map((r) => r.id)).toEqual(["m"]);
   });
-  it("ids containing quotes/commas are handled in the not-in list", async () => {
+  it("ids containing quotes/commas are handled in the diff delete", async () => {
     const { POST } = await load("@/app/api/aknclient/worklog/route");
     const weird = 'a,"b"),c';
-    fake.seed("time_sessions", [{ id: "s1", source: "aknclient", external_id: weird, user_id: OWNER, started_at: "2026-11-02T09:30:00Z" }]);
+    fake.seed("time_sessions", [
+      { id: "s1", source: "aknclient", external_id: weird, user_id: OWNER, started_at: "2026-11-02T09:30:00Z" },
+      { id: "s-null", source: "aknclient", external_id: null, user_id: OWNER, started_at: "2026-11-02T09:30:00Z" },
+    ]);
     const res = await POST(json(url, "POST", {
       blocks: [block(weird, "2026-11-02T09:30:00Z")], range: { from: "2026-11-02T09:00:00Z", to: "2026-11-02T10:00:00Z" },
     }));
     expect((await res.json()).deleted).toBe(0);
+    expect(fake.rows("time_sessions").map((r) => r.id)).toEqual(expect.arrayContaining(["s1", "s-null"]));
+  });
+  it("range delete paginates >1000 rows and deletes >200 stale rows in chunks", async () => {
+    const { POST } = await load("@/app/api/aknclient/worklog/route");
+    const seed = Array.from({ length: 1250 }, (_, i) => ({
+      id: `row-${i}`,
+      source: "aknclient",
+      external_id: `ext-${i}`,
+      user_id: OWNER,
+      started_at: "2026-11-02T09:30:00Z",
+    }));
+    fake.seed("time_sessions", seed);
+    const keep = Array.from({ length: 1000 }, (_, i) => block(`ext-${i}`, "2026-11-02T09:30:00Z"));
+    const res = await POST(json(url, "POST", {
+      blocks: keep,
+      range: { from: "2026-11-02T09:00:00Z", to: "2026-11-02T10:00:00Z" },
+    }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ upserted: 1000, deleted: 250 });
+    expect(fake.rows("time_sessions")).toHaveLength(1000);
   });
   it("500 when the database errors", async () => {
     const { POST } = await load("@/app/api/aknclient/worklog/route");
@@ -124,6 +188,9 @@ describe("todos", () => {
     expect((await PATCH(json(url, "PATCH", { id: "t3", done: true }))).status).toBe(404);
     expect(fake.rows("todos").find((t) => t.id === "t3")!.done).toBe(false);
     expect((await PATCH(json(url, "PATCH", { id: "t2" }))).status).toBe(400);
+    expect((await PATCH(json(url, "PATCH", null))).status).toBe(400);
+    expect((await PATCH(json(url, "PATCH", { id: "   ", done: true }))).status).toBe(400);
+    expect(res.headers.get("cache-control")).toBe("no-store, private");
   });
 });
 
@@ -153,6 +220,7 @@ describe("tasks", () => {
     const { GET } = await load("@/app/api/aknclient/tasks/route");
     const res = await GET(authed(url));
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store, private");
     const body = await res.json();
     expect(Object.keys(body).sort()).toEqual(["projects", "tasks"]);
     expect(body.tasks[0]).toMatchObject({ id: "task-private", title: "task-private", priority: "High", is_public: false });
@@ -183,6 +251,7 @@ describe("calendar", () => {
     })));
     const res = await GET(authed(url));
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store, private");
     const body = await res.json();
     expect(body.status).toBe("ok");
     expect(body.events[0]).toMatchObject({ uid: "e1", summary: "Test event", allDay: false });
@@ -202,9 +271,14 @@ describe("notify", () => {
     const { POST } = await load("@/app/api/aknclient/notify/route");
     const res = await POST(json(url, "POST", { title: "hi", body: "there" }));
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store, private");
     expect(await res.json()).toMatchObject({ ok: true });
     expect(fake.rows("notifications")[0]).toMatchObject({ title: "hi", body: "there", source: "aknclient" });
     expect((await POST(json(url, "POST", { title: "hi" }))).status).toBe(400);
+    expect((await POST(json(url, "POST", null))).status).toBe(400);
+    expect((await POST(json(url, "POST", { title: "  ", body: "there" }))).status).toBe(400);
+    expect((await POST(json(url, "POST", { title: "t".repeat(201), body: "there" }))).status).toBe(400);
+    expect((await POST(json(url, "POST", { title: "hi", body: "b".repeat(2001) }))).status).toBe(400);
   });
   it("legacy /api/notify still works and maps unknown sources to other", async () => {
     delete process.env.NOTIFY_API_KEY;
