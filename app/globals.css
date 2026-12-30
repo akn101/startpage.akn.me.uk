@@ -1184,13 +1184,22 @@ html, body, main {
 }
 
 .thought-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
   font-size: 0.72rem;
-  color: rgba(255,255,255,0.72);
+  color: rgba(242, 237, 228, 0.78);
   line-height: 1.52;
-  padding: 0.4rem 0;
-  border-bottom: 1px solid rgba(255,255,255,0.06);
+  padding: 0.42rem 0;
+  border-bottom: 1px solid rgba(242, 237, 228, 0.06);
 }
 .thought-item:last-child { border-bottom: none; }
+.thought-text { margin: 0; overflow-wrap: anywhere; }
+.thought-location {
+  font-size: 0.56rem;
+  letter-spacing: 0.04em;
+  color: rgba(242, 237, 228, 0.36);
+}
 
 .feed-widget-header {
   font-size: 0.61rem;
@@ -1225,22 +1234,29 @@ html, body, main {
   gap: 0.15rem;
   text-decoration: none;
   color: inherit;
-  padding: 0.4rem 0;
-  border-bottom: 1px solid rgba(255,255,255,0.04);
-  transition: opacity 0.15s;
+  padding: 0.4rem 0.25rem;
+  margin: 0 -0.25rem;
+  border-radius: 8px;
+  border-bottom: 1px solid rgba(242, 237, 228, 0.05);
+  transition: background 0.15s ease, opacity 0.15s ease;
 }
 
 .feed-item:last-child { border-bottom: none; }
-.feed-item:hover { opacity: 0.75; }
+.feed-item:hover { background: rgba(242, 237, 228, 0.04); }
+.feed-item:focus-visible {
+  outline: 2px solid rgba(255, 91, 18, 0.65);
+  outline-offset: -1px;
+  background: rgba(255, 91, 18, 0.08);
+}
 
 /* HackerNews feed widget */
 .hn-item { flex-direction: row !important; align-items: flex-start; gap: 0.5rem; }
-.hn-rank { font-size: 0.6rem; font-weight: 700; color: rgba(255,255,255,0.18); min-width: 1rem; padding-top: 0.05rem; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.hn-rank { font-size: 0.6rem; font-weight: 700; color: rgba(242, 237, 228, 0.34); min-width: 1rem; padding-top: 0.08rem; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .hn-body { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; flex: 1; }
 
 .feed-item-title {
   font-size: 0.72rem;
-  color: rgba(255,255,255,0.75);
+  color: rgba(242, 237, 228, 0.82);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1248,20 +1264,67 @@ html, body, main {
 
 .feed-item-meta {
   font-size: 0.6rem;
-  color: rgba(255,255,255,0.28);
-  letter-spacing: 0.03em;
+  color: rgba(242, 237, 228, 0.44);
+  letter-spacing: 0.02em;
 }
 
 .feed-empty {
   font-size: 0.65rem;
-  color: rgba(255,255,255,0.18);
+  color: rgba(242, 237, 228, 0.38);
   font-style: italic;
 }
 
 .feed-error {
   font-size: 0.65rem;
-  color: rgba(255,100,100,0.4);
-  font-style: italic;
+  color: rgba(255, 155, 138, 0.88);
+  font-style: normal;
+}
+
+.feed-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.feed-status-warn {
+  font-size: 0.62rem;
+  color: rgba(255, 155, 138, 0.88);
+}
+
+.feed-status-note {
+  font-size: 0.62rem;
+  color: rgba(255, 142, 91, 0.82);
+}
+
+.feed-retry-btn {
+  background: rgba(242, 237, 228, 0.06);
+  border: 1px solid rgba(242, 237, 228, 0.16);
+  border-radius: 999px;
+  color: rgba(242, 237, 228, 0.84);
+  font-family: inherit;
+  font-size: 0.6rem;
+  padding: 0.12rem 0.55rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.feed-retry-btn:hover:not(:disabled) {
+  background: rgba(255, 91, 18, 0.18);
+  border-color: rgba(255, 91, 18, 0.45);
+}
+
+.feed-retry-btn:focus-visible {
+  outline: 2px solid rgba(255, 91, 18, 0.65);
+  outline-offset: 2px;
+}
+
+.feed-retry-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* ─── Exam Countdown ─────────────────────────────────────── */
