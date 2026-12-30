@@ -576,36 +576,53 @@ html, body, main {
 
 .cmdk-dialog {
   width: min(580px, 90vw);
-  background: rgba(12, 10, 22, 0.9);
-  -webkit-backdrop-filter: blur(40px) saturate(160%);
-  backdrop-filter: blur(40px) saturate(160%);
-  border: 1px solid rgba(255,255,255,0.1);
+  background: rgba(17, 16, 14, 0.9);
+  -webkit-backdrop-filter: blur(40px) saturate(150%);
+  backdrop-filter: blur(40px) saturate(150%);
+  border: 1px solid rgba(242, 237, 228, 0.14);
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: 0 32px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.05);
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(242, 237, 228, 0.04);
   animation: slideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .cmdk-dialog--closing {
   animation: slideDown 0.18s cubic-bezier(0.7, 0, 0.84, 0) forwards;
 }
 
+.cmdk-status,
+.cmdk-error {
+  padding: 0.5rem 1.1rem;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  border-bottom: 1px solid rgba(242, 237, 228, 0.08);
+}
+.cmdk-status {
+  color: rgba(242, 237, 228, 0.66);
+  background: rgba(255, 91, 18, 0.07);
+}
+.cmdk-error {
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.12);
+}
+
 [cmdk-input] {
   width: 100%;
   background: transparent;
   border: none;
-  border-bottom: 1px solid rgba(255,255,255,0.07);
-  color: rgba(255,255,255,0.9);
+  border-bottom: 1px solid rgba(242, 237, 228, 0.1);
+  color: rgba(242, 237, 228, 0.94);
   font-family: "JetBrains Mono", monospace;
   font-size: 0.95rem;
   padding: 1rem 1.1rem;
   outline: none;
 }
 
-[cmdk-input]::placeholder { color: rgba(255,255,255,0.25); }
+[cmdk-input]::placeholder { color: rgba(242, 237, 228, 0.36); }
 
 [cmdk-list] {
   max-height: 320px;
   overflow-y: auto;
+  padding-bottom: 0.35rem;
 }
 
 [cmdk-item] {
@@ -615,25 +632,32 @@ html, body, main {
   padding: 0.55rem 0.75rem;
   border-radius: 8px;
   font-size: 0.82rem;
-  color: rgba(255,255,255,0.65);
+  color: rgba(242, 237, 228, 0.72);
   cursor: pointer;
-  transition: background 0.1s, color 0.1s;
+  transition: background 0.1s, color 0.1s, border-color 0.1s;
+  border: 1px solid transparent;
   margin: 0 0.4rem;
 }
 
 [cmdk-item][aria-selected="true"] {
-  background: rgba(255, 91, 18,0.18);
-  color: rgba(255,255,255,0.95);
+  background: rgba(255, 91, 18, 0.18);
+  border-color: rgba(255, 91, 18, 0.32);
+  color: #F2EDE4;
+}
+
+[cmdk-item][aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: default;
 }
 
 [cmdk-item] .cmdk-icon { font-size: 0.9rem; width: 18px; text-align: center; }
-[cmdk-item] .cmdk-shortcut { margin-left: auto; font-size: 0.65rem; color: rgba(255,255,255,0.2); }
+[cmdk-item] .cmdk-shortcut { margin-left: auto; font-size: 0.65rem; color: rgba(242, 237, 228, 0.42); }
 
 [cmdk-group-heading] {
   font-size: 0.6rem;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.2);
+  color: rgba(242, 237, 228, 0.38);
   padding: 0.6rem 1.15rem 0.3rem;
 }
 
@@ -641,7 +665,7 @@ html, body, main {
   padding: 1.2rem;
   text-align: center;
   font-size: 0.78rem;
-  color: rgba(255,255,255,0.2);
+  color: rgba(242, 237, 228, 0.38);
 }
 
 /* ─── Notification toasts ───────────────────────────────── */

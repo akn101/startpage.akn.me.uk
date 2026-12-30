@@ -5,7 +5,17 @@ import { Command } from "cmdk";
 import { quickLinks, modules } from "@/lib/config";
 import { useTimeTracker, fmtDuration } from "@/context/TimeTrackerContext";
 import { useAuth } from "@/context/AuthContext";
-import { normalizeAlarmTime } from "@/lib/alarms";
+import {
+  matchContacts,
+  normalizePaletteActionError,
+  normalizePaletteUrl,
+  parseAlarmCommand,
+  parseSafeContacts,
+  parseWaterCommand,
+  safeHostname,
+  shouldSuppressPaletteFilter,
+  type SafeContact,
+} from "@/lib/command-palette";
 import {
   dedupeSearchQueries,
   parseSearchHistory,
@@ -13,13 +23,7 @@ import {
   validateSearchQuery,
 } from "@/lib/searches";
 
-function normalizeURL(input: string): string | null {
-  const s = input.trim();
-  if (!s || s.includes(" ")) return null;
-  if (/^https?:\/\//i.test(s)) return s;
-  if (/^[a-zA-Z0-9-]+(\.[a-zA-Z]{2,})(\/|$)/.test(s)) return `https://${s}`;
-  return null;
-}
+const ACTION_TIMEOUT_MS = 8000;
 
 interface Props {
   onAddTodo: (text: string) => void;
@@ -27,69 +31,78 @@ interface Props {
   onCameraToggle: () => void;
 }
 
-function parseAlarmCommand(input: string): { time: string; label: string } | null {
-  const m = input.match(/^\/alarm\s+(\d{1,2}:\d{2})(.*)?$/i);
-  if (!m) return null;
-  const time = normalizeAlarmTime(m[1]);
-  if (!time) return null;
-  return { time, label: (m[2] ?? "").trim() };
+function openExternal(url: string) {
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
-interface SafeContact {
-  uid?: string;
-  name: string;
-  org?: string;
-  emails: string[];
-  birthday?: string;
-}
-
-function parseWaterCommand(input: string): number | null {
-  const m = input.trim().match(/^\/water(?:\s+(\d+(?:\.\d+)?)\s*(ml|l)?)?$/i);
-  if (!m) return null;
-  if (!m[1]) return 250;
-  const n = Number(m[1]);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  const unit = (m[2] ?? "ml").toLowerCase();
-  const ml = Math.round(unit === "l" ? n * 1000 : n);
-  return ml > 0 && ml <= 5000 ? ml : null;
+async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs = ACTION_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggle }: Props) {
-  const [open, setOpen]   = useState(false);
+  const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const tracker = useTimeTracker();
   const { authenticated } = useAuth();
-  const [loggingOut, setLoggingOut] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const actionBusyRef = useRef(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const suggestionsRef = useRef<string[]>([]);
   const [contacts, setContacts] = useState<SafeContact[]>([]);
   const contactsLoadedRef = useRef(false);
+  const contactsAbortRef = useRef<AbortController | null>(null);
+  const contactsSeqRef = useRef(0);
   const searchesLoadedRef = useRef(false);
   const searchesAbortRef = useRef<AbortController | null>(null);
   const searchesSeqRef = useRef(0);
+  const [closing, setClosing] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Clear private search history and contacts on sign-out
-  useEffect(() => {
-    if (authenticated) return;
+  const clearPrivateState = useCallback(() => {
     searchesAbortRef.current?.abort();
     searchesSeqRef.current += 1;
     searchesLoadedRef.current = false;
     suggestionsRef.current = [];
     setSuggestions([]);
+    contactsAbortRef.current?.abort();
+    contactsSeqRef.current += 1;
     contactsLoadedRef.current = false;
     setContacts([]);
-  }, [authenticated]);
+  }, []);
+
+  // Clear private search history and contacts on sign-out
+  useEffect(() => {
+    if (!authenticated) clearPrivateState();
+  }, [authenticated, clearPrivateState]);
+
+  const cancelCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setClosing(false);
+  }, []);
 
   useEffect(() => {
     const keyHandler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
+        cancelCloseTimer();
+        setActionError(null);
         setOpen((v) => !v);
       }
     };
-    // openCommandPalette event: supports optional prefill from detail
     const paletteHandler = (e: Event) => {
       const prefill = (e as CustomEvent<{ prefill?: string }>).detail?.prefill;
+      cancelCloseTimer();
+      setActionError(null);
       setOpen(true);
       if (prefill) setInput(prefill);
     };
@@ -99,7 +112,7 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
       document.removeEventListener("keydown", keyHandler);
       window.removeEventListener("openCommandPalette", paletteHandler);
     };
-  }, []);
+  }, [cancelCloseTimer]);
 
   // Load search history & safe contact summaries lazily when authenticated
   useEffect(() => {
@@ -111,9 +124,15 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
       searchesAbortRef.current = controller;
       const seq = ++searchesSeqRef.current;
       fetch("/api/data/searches", { cache: "no-store", signal: controller.signal })
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("searches"))))
+        .then((r) => {
+          if (r.status === 401 || r.status === 423) {
+            clearPrivateState();
+            return null;
+          }
+          return r.ok ? r.json() : Promise.reject(new Error("searches"));
+        })
         .then((d) => {
-          if (seq !== searchesSeqRef.current) return;
+          if (!d || seq !== searchesSeqRef.current) return;
           suggestionsRef.current = dedupeSearchQueries(parseSearchHistory(d?.searches));
         })
         .catch((err) => {
@@ -123,19 +142,28 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
     }
     if (modules.people && !contactsLoadedRef.current) {
       contactsLoadedRef.current = true;
-      fetch("/api/integrations/people?days=30", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("people"))))
-        .then((d) => {
-          if (Array.isArray(d?.contacts)) setContacts(d.contacts as SafeContact[]);
+      contactsAbortRef.current?.abort();
+      const controller = new AbortController();
+      contactsAbortRef.current = controller;
+      const seq = ++contactsSeqRef.current;
+      fetch("/api/integrations/people?days=30", { cache: "no-store", signal: controller.signal })
+        .then((r) => {
+          if (r.status === 401 || r.status === 423) {
+            clearPrivateState();
+            return null;
+          }
+          return r.ok ? r.json() : Promise.reject(new Error("people"));
         })
-        .catch(() => {
-          contactsLoadedRef.current = false;
+        .then((d) => {
+          if (!d || seq !== contactsSeqRef.current) return;
+          setContacts(parseSafeContacts(d?.contacts));
+        })
+        .catch((err) => {
+          if ((err as { name?: string })?.name === "AbortError") return;
+          if (seq === contactsSeqRef.current) contactsLoadedRef.current = false;
         });
     }
-  }, [authenticated, open]);
-
-  const [closing, setClosing] = useState(false);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  }, [authenticated, open, clearPrivateState]);
 
   const close = useCallback(() => {
     if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
@@ -146,12 +174,16 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
       setClosing(false);
       setInput("");
       setSuggestions([]);
+      setActionError(null);
+      setBusyAction(null);
+      actionBusyRef.current = false;
     }, 180);
   }, []);
 
   useEffect(() => {
     return () => {
       searchesAbortRef.current?.abort();
+      contactsAbortRef.current?.abort();
       if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
     };
   }, []);
@@ -162,92 +194,173 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
     return () => document.removeEventListener("keydown", onEsc);
   }, [open, close]);
 
-  const isTodo   = input.toLowerCase().startsWith("/todo ");
+  const handleInputChange = useCallback((value: string) => {
+    setInput(value);
+    if (actionError) setActionError(null);
+  }, [actionError]);
+
+  const runApiAction = useCallback(async (
+    label: string,
+    url: string,
+    init: RequestInit,
+    onSuccess: () => void
+  ) => {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    setBusyAction(label);
+    setActionError(null);
+    try {
+      const res = await fetchWithTimeout(url, { cache: "no-store", ...init });
+      if (!res.ok) {
+        if (res.status === 401) clearPrivateState();
+        const body = await res.json().catch(() => null);
+        setActionError(normalizePaletteActionError(label, res.status, body));
+        return;
+      }
+      onSuccess();
+      close();
+    } catch (err) {
+      const timedOut = (err as { name?: string })?.name === "AbortError";
+      setActionError(
+        timedOut
+          ? `${label} timed out — try again.`
+          : normalizePaletteActionError(label)
+      );
+    } finally {
+      actionBusyRef.current = false;
+      setBusyAction(null);
+    }
+  }, [clearPrivateState, close]);
+
+  const isTodo = input.toLowerCase().startsWith("/todo ");
   const todoText = input.replace(/^\/todo\s*/i, "").trim();
   const handleAddTodo = useCallback(() => {
     if (todoText) { onAddTodo(todoText); close(); }
   }, [todoText, onAddTodo, close]);
 
-  const isRemind   = authenticated && input.toLowerCase().startsWith("/remind");
+  const isRemind = authenticated && input.toLowerCase().startsWith("/remind");
   const remindText = input.replace(/^\/remind\s*/i, "").trim();
-  const handleAddReminder = useCallback(async () => {
+  const handleAddReminder = useCallback(() => {
     if (!remindText || !authenticated) return;
-    const res = await fetch("/api/integrations/reminders", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ summary: remindText }),
-    }).catch(() => null);
-    if (res?.ok) window.dispatchEvent(new CustomEvent("refreshReminders"));
-    close();
-  }, [remindText, authenticated, close]);
+    void runApiAction(
+      "Reminder",
+      "/api/integrations/reminders",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ summary: remindText }),
+      },
+      () => window.dispatchEvent(new CustomEvent("refreshReminders"))
+    );
+  }, [remindText, authenticated, runApiAction]);
 
   // /mind <thought> → the PIN-gated Mind panel (keeps /remind for CalDAV reminders)
-  const isMind   = /^\/mind\s/i.test(input);
+  const isMind = /^\/mind(?:\s|$)/i.test(input);
   const mindText = input.replace(/^\/mind\s*/i, "").trim();
-  const [mindMsg, setMindMsg] = useState("");
-  const handleAddMind = useCallback(async () => {
-    if (!mindText) return;
-    const r = await fetch("/api/mind", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "thought", text: mindText }) });
-    if (r.status === 423) { setMindMsg("Locked — open the Mind panel and enter your PIN, then try again."); return; }
-    if (!r.ok) { setMindMsg(`Couldn't save (${r.status})`); return; }
-    window.dispatchEvent(new Event("mindChanged"));
-    setMindMsg(""); close();
-  }, [mindText, close]);
+  const handleAddMind = useCallback(() => {
+    if (!mindText || !authenticated) return;
+    void runApiAction(
+      "Mind note",
+      "/api/mind",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "thought", text: mindText }),
+      },
+      () => window.dispatchEvent(new Event("mindChanged"))
+    );
+  }, [mindText, authenticated, runApiAction]);
 
   const isBrief = /^\/brief\b/i.test(input);
 
-  const isPursuit   = authenticated && input.toLowerCase().startsWith("/pursuit");
+  const isPursuit = authenticated && input.toLowerCase().startsWith("/pursuit");
   const pursuitText = input.replace(/^\/pursuit\s*/i, "").trim();
-  const handleLogPursuit = useCallback(async () => {
+  const handleLogPursuit = useCallback(() => {
     if (!pursuitText || !authenticated) return;
-    const res = await fetch("/api/integrations/life", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "pursuit", pursuit: pursuitText, duration_min: 20 }),
-    }).catch(() => null);
-    if (res?.ok) window.dispatchEvent(new CustomEvent("refreshLife"));
-    close();
-  }, [pursuitText, authenticated, close]);
+    void runApiAction(
+      "Pursuit",
+      "/api/integrations/life",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "pursuit", pursuit: pursuitText, duration_min: 20 }),
+      },
+      () => window.dispatchEvent(new CustomEvent("refreshLife"))
+    );
+  }, [pursuitText, authenticated, runApiAction]);
 
-  const isFood   = authenticated && input.toLowerCase().startsWith("/food");
+  const isFood = authenticated && input.toLowerCase().startsWith("/food");
   const foodText = input.replace(/^\/food\s*/i, "").trim();
-  const handleLogFood = useCallback(async () => {
+  const handleLogFood = useCallback(() => {
     if (!foodText || !authenticated) return;
-    const res = await fetch("/api/integrations/life", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "food", description: foodText }),
-    }).catch(() => null);
-    if (res?.ok) window.dispatchEvent(new CustomEvent("refreshLife"));
-    close();
-  }, [foodText, authenticated, close]);
+    void runApiAction(
+      "Food",
+      "/api/integrations/life",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "food", description: foodText }),
+      },
+      () => window.dispatchEvent(new CustomEvent("refreshLife"))
+    );
+  }, [foodText, authenticated, runApiAction]);
 
-  const isWater  = authenticated && input.toLowerCase().startsWith("/water");
-  const waterMl  = parseWaterCommand(input);
-  const handleLogWater = useCallback(async (amount: number) => {
+  const isWater = authenticated && input.toLowerCase().startsWith("/water");
+  const waterMl = parseWaterCommand(input);
+  const handleLogWater = useCallback((amount: number) => {
     if (!authenticated) return;
-    const res = await fetch("/api/integrations/life", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "water", water_ml: amount }),
-    }).catch(() => null);
-    if (res?.ok) window.dispatchEvent(new CustomEvent("refreshLife"));
-    close();
-  }, [authenticated, close]);
+    void runApiAction(
+      "Water",
+      "/api/integrations/life",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "water", water_ml: amount }),
+      },
+      () => window.dispatchEvent(new CustomEvent("refreshLife"))
+    );
+  }, [authenticated, runApiAction]);
 
-  const isRecord   = input.toLowerCase().startsWith("/record");
+  const handlePlayPauseMusic = useCallback(() => {
+    if (!authenticated) return;
+    void runApiAction(
+      "Mac Music",
+      "/api/integrations/music",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "play_pause" }),
+      },
+      () => window.dispatchEvent(new CustomEvent("refreshMusic"))
+    );
+  }, [authenticated, runApiAction]);
+
+  const handleLogout = useCallback(() => {
+    void runApiAction(
+      "Log out",
+      "/api/auth/logout",
+      { method: "POST" },
+      () => {
+        clearPrivateState();
+        window.location.href = "/access";
+      }
+    );
+  }, [runApiAction, clearPrivateState]);
+
+  const isRecord = input.toLowerCase().startsWith("/record");
   const recordText = input.replace(/^\/record\s*/i, "").trim();
 
-  const isAlarm     = input.toLowerCase().startsWith("/alarm");
+  const isAlarm = input.toLowerCase().startsWith("/alarm");
+  const alarmArgs = input.replace(/^\/alarm\s*/i, "").trim();
   const alarmParsed = parseAlarmCommand(input);
 
-  const isDim    = input.toLowerCase().startsWith("/dim");
+  const isDim = input.toLowerCase().startsWith("/dim");
   const dimLevels: { label: string; value: 0 | 25 | 50 | 75 | 90 }[] = [
-    { label: "Off",  value: 0  },
-    { label: "25%",  value: 25 },
-    { label: "50%",  value: 50 },
-    { label: "75%",  value: 75 },
-    { label: "90%",  value: 90 },
+    { label: "Off", value: 0 },
+    { label: "25%", value: 25 },
+    { label: "50%", value: 50 },
+    { label: "75%", value: 75 },
+    { label: "90%", value: 90 },
   ];
 
   const isBright = input.toLowerCase().startsWith("/bright");
@@ -257,17 +370,17 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
     { label: "Max (200%)", value: 200 },
   ];
 
-  const isCamera  = modules.cameraMonitor && input.toLowerCase().startsWith("/camera");
+  const isCamera = modules.cameraMonitor && input.toLowerCase().startsWith("/camera");
   const isDisplay = input.toLowerCase().startsWith("/display");
-  const isLogin   = input.toLowerCase().startsWith("/login");
-  const isLogout  = input.toLowerCase().startsWith("/logout");
-  const isClear   = input.toLowerCase().startsWith("/clear");
+  const isLogin = input.toLowerCase().startsWith("/login");
+  const isLogout = input.toLowerCase().startsWith("/logout");
+  const isClear = input.toLowerCase().startsWith("/clear");
 
-  const plainText   = input.trim();
-  const isCommand   = plainText.startsWith("/");
+  const plainText = input.trim();
+  const isCommand = plainText.startsWith("/");
   const isJustSlash = plainText === "/";
-  const detectedURL = !isCommand ? normalizeURL(plainText) : null;
-  const showGoogle  = plainText.length > 0 && !isCommand;
+  const detectedURL = !isCommand ? normalizePaletteUrl(plainText) : null;
+  const showGoogle = plainText.length > 0 && !isCommand;
 
   // Filter suggestions to match current input
   useEffect(() => {
@@ -296,38 +409,47 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
   }, [authenticated]);
 
   const handleNavigate = useCallback((url: string, query: string) => {
-    window.open(url, "_blank");
+    openExternal(url);
     recordQuery(query);
     close();
   }, [recordQuery, close]);
 
   const handleGoogle = useCallback((query = plainText) => {
-    const url = normalizeURL(query);
+    const url = normalizePaletteUrl(query);
     if (url) { handleNavigate(url, query); return; }
-    window.open(`https://www.google.com/search?q=${encodeURIComponent(query)}`, "_blank");
+    openExternal(`https://www.google.com/search?q=${encodeURIComponent(query)}`);
     recordQuery(query);
     close();
   }, [plainText, handleNavigate, recordQuery, close]);
 
-  const suppressFilter =
-    isBrief || isMind || isTodo || isRemind || isPursuit || isFood || isWater ||
-    isRecord || isAlarm || isDim || isCamera || isDisplay || isLogin || isLogout || isClear || isJustSlash;
+  const suppressFilter = shouldSuppressPaletteFilter({
+    isBrief,
+    isMind,
+    isTodo,
+    isRemind,
+    isPursuit,
+    isFood,
+    isWater,
+    isRecord,
+    isAlarm,
+    isDim,
+    isBright,
+    isCamera,
+    isDisplay,
+    isLogin,
+    isLogout,
+    isClear,
+    isJustSlash,
+  });
 
   const matchedContacts =
     authenticated && plainText.length > 0 && !isCommand
-      ? contacts
-          .filter((c) => {
-            const lc = plainText.toLowerCase();
-            return (
-              c.name.toLowerCase().includes(lc) ||
-              (c.org && c.org.toLowerCase().includes(lc)) ||
-              c.emails.some((e) => e.toLowerCase().includes(lc))
-            );
-          })
-          .slice(0, 5)
+      ? matchContacts(contacts, plainText, 5)
       : [];
 
   if (!open && !closing) return null;
+
+  const isBusy = busyAction !== null;
 
   return (
     <div className={`cmdk-overlay${closing ? " cmdk-overlay--closing" : ""}`} onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
@@ -335,16 +457,30 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
         <Command.Input
           placeholder="Search Google, or /todo · /remind · /pursuit · /food · /water · /record…"
           value={input}
-          onValueChange={setInput}
+          onValueChange={handleInputChange}
           autoFocus
           onKeyDown={(e) => {
             if (e.key === "Enter" && showGoogle) {
-              e.preventDefault();
-              if (detectedURL) handleNavigate(detectedURL, plainText);
-              else handleGoogle(plainText);
+              const root = e.currentTarget.closest("[cmdk-root]");
+              const selected = root?.querySelector('[cmdk-item][aria-selected="true"]');
+              if (!selected) {
+                e.preventDefault();
+                if (detectedURL) handleNavigate(detectedURL, plainText);
+                else handleGoogle(plainText);
+              }
             }
           }}
         />
+        {isBusy && (
+          <div className="cmdk-status" role="status" aria-live="polite">
+            Saving {busyAction}…
+          </div>
+        )}
+        {actionError && (
+          <div className="cmdk-error" role="alert">
+            {actionError}
+          </div>
+        )}
         <Command.List>
           <Command.Empty>No results</Command.Empty>
 
@@ -362,7 +498,7 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                 </Command.Item>
               )}
               {suggestions.map((q) => {
-                const qURL = normalizeURL(q);
+                const qURL = normalizePaletteUrl(q);
                 return (
                   <Command.Item key={q} value={`suggestion-${q}`} onSelect={() => qURL ? handleNavigate(qURL, q) : handleGoogle(q)}>
                     <span className="cmdk-icon">{qURL ? "↗" : "↺"}</span>
@@ -384,19 +520,31 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
 
           {isBrief && (
             <Command.Group heading="Mind">
-              <Command.Item value="brief" onSelect={() => { window.dispatchEvent(new Event("mindBrief")); close(); }}>
-                <span className="cmdk-icon">☀</span>Morning brief
-              </Command.Item>
+              {authenticated ? (
+                <Command.Item value="brief" onSelect={() => { window.dispatchEvent(new Event("mindBrief")); close(); }}>
+                  <span className="cmdk-icon">☀</span>Morning brief
+                </Command.Item>
+              ) : (
+                <Command.Item value="brief-auth" disabled>Sign in at /access to open your brief.</Command.Item>
+              )}
             </Command.Group>
           )}
 
-          {isMind && mindText && (
+          {isMind && (
             <Command.Group heading="Mind">
-              <Command.Item value="add-mind" onSelect={handleAddMind}>
-                <span className="cmdk-icon">·</span>
-                On my mind: &quot;{mindText}&quot;
-              </Command.Item>
-              {mindMsg && <Command.Item value="mind-msg" disabled>{mindMsg}</Command.Item>}
+              {!authenticated ? (
+                <Command.Item value="mind-auth" disabled>Sign in at /access to save to Mind.</Command.Item>
+              ) : mindText ? (
+                <Command.Item value="add-mind" disabled={isBusy} onSelect={handleAddMind}>
+                  <span className="cmdk-icon">·</span>
+                  {busyAction === "Mind note" ? "Saving to Mind…" : `On my mind: "${mindText}"`}
+                </Command.Item>
+              ) : (
+                <Command.Item value="mind-hint" onSelect={() => setInput("/mind ")}>
+                  <span className="cmdk-icon">·</span>
+                  /mind thought (PIN-gated)
+                </Command.Item>
+              )}
             </Command.Group>
           )}
 
@@ -408,7 +556,7 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                   value={`person-${c.uid ?? c.name}`}
                   onSelect={() => {
                     if (c.emails[0]) {
-                      window.open(`mailto:${encodeURIComponent(c.emails[0])}`, "_blank");
+                      openExternal(`mailto:${encodeURIComponent(c.emails[0])}`);
                     }
                     close();
                   }}
@@ -424,9 +572,9 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
           {isRemind && (
             <Command.Group heading="Reminders">
               {remindText ? (
-                <Command.Item value="add-reminder" onSelect={handleAddReminder}>
+                <Command.Item value="add-reminder" disabled={isBusy} onSelect={handleAddReminder}>
                   <span className="cmdk-icon">□</span>
-                  Remind: &quot;{remindText}&quot;
+                  {busyAction === "Reminder" ? "Saving reminder…" : `Remind: "${remindText}"`}
                 </Command.Item>
               ) : (
                 <Command.Item value="remind-hint" onSelect={() => setInput("/remind ")}>
@@ -440,9 +588,9 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
           {isPursuit && (
             <Command.Group heading="Pursuits">
               {pursuitText ? (
-                <Command.Item value="log-pursuit" onSelect={handleLogPursuit}>
+                <Command.Item value="log-pursuit" disabled={isBusy} onSelect={handleLogPursuit}>
                   <span className="cmdk-icon">◆</span>
-                  Log pursuit &quot;{pursuitText}&quot; (20m)
+                  {busyAction === "Pursuit" ? "Logging pursuit…" : `Log pursuit "${pursuitText}" (20m)`}
                 </Command.Item>
               ) : (
                 <Command.Item value="pursuit-hint" onSelect={() => setInput("/pursuit ")}>
@@ -456,9 +604,9 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
           {isFood && (
             <Command.Group heading="Food">
               {foodText ? (
-                <Command.Item value="log-food" onSelect={handleLogFood}>
+                <Command.Item value="log-food" disabled={isBusy} onSelect={handleLogFood}>
                   <span className="cmdk-icon">○</span>
-                  Log food: &quot;{foodText}&quot;
+                  {busyAction === "Food" ? "Logging food…" : `Log food: "${foodText}"`}
                 </Command.Item>
               ) : (
                 <Command.Item value="food-hint" onSelect={() => setInput("/food ")}>
@@ -472,14 +620,14 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
           {isWater && (
             <Command.Group heading="Water">
               {waterMl !== null ? (
-                <Command.Item value="log-water" onSelect={() => handleLogWater(waterMl)}>
+                <Command.Item value="log-water" disabled={isBusy} onSelect={() => handleLogWater(waterMl)}>
                   <span className="cmdk-icon">◡</span>
-                  Log {waterMl}ml water
+                  {busyAction === "Water" ? "Logging water…" : `Log ${waterMl}ml water`}
                 </Command.Item>
               ) : (
                 <Command.Item value="water-hint" onSelect={() => setInput("/water 250")}>
                   <span className="cmdk-icon">◡</span>
-                  /water 250 (ml)
+                  /water 250 (ml, or e.g. 0.5l)
                 </Command.Item>
               )}
             </Command.Group>
@@ -523,6 +671,10 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                 }}>
                   <span className="cmdk-icon">⏰</span>
                   Set alarm for {alarmParsed.time}{alarmParsed.label ? ` — ${alarmParsed.label}` : ""}
+                </Command.Item>
+              ) : alarmArgs ? (
+                <Command.Item value="alarm-invalid" disabled>
+                  Use HH:MM (00:00–23:59), e.g. /alarm 07:30 tea
                 </Command.Item>
               ) : (
                 <Command.Item value="alarm-hint" onSelect={() => setInput("/alarm ")}>
@@ -590,13 +742,9 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
 
           {isLogout && authenticated && (
             <Command.Group heading="Auth">
-              <Command.Item value="logout-now" onSelect={async () => {
-                setLoggingOut(true);
-                await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-                window.location.href = "/access";
-              }}>
+              <Command.Item value="logout-now" disabled={isBusy} onSelect={handleLogout}>
                 <span className="cmdk-icon">←</span>
-                {loggingOut ? "Logging out…" : "Log out"}
+                {busyAction === "Log out" ? "Logging out…" : "Log out"}
               </Command.Item>
             </Command.Group>
           )}
@@ -623,6 +771,14 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                   <Command.Item value="cmd-remind" onSelect={() => setInput("/remind ")}>
                     <span className="cmdk-icon">□</span>
                     /remind — Add a CalDAV reminder
+                  </Command.Item>
+                  <Command.Item value="cmd-mind" onSelect={() => setInput("/mind ")}>
+                    <span className="cmdk-icon">·</span>
+                    /mind — Save a thought (PIN-gated)
+                  </Command.Item>
+                  <Command.Item value="cmd-brief" onSelect={() => setInput("/brief")}>
+                    <span className="cmdk-icon">☀</span>
+                    /brief — Open morning brief
                   </Command.Item>
                   <Command.Item value="cmd-pursuit" onSelect={() => setInput("/pursuit ")}>
                     <span className="cmdk-icon">◆</span>
@@ -654,10 +810,12 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                 <span className="cmdk-icon">☀</span>
                 /bright — Background brightness
               </Command.Item>
-              <Command.Item value="cmd-camera" onSelect={() => setInput("/camera")}>
-                <span className="cmdk-icon">📷</span>
-                /camera — Toggle camera
-              </Command.Item>
+              {modules.cameraMonitor && (
+                <Command.Item value="cmd-camera" onSelect={() => setInput("/camera")}>
+                  <span className="cmdk-icon">📷</span>
+                  /camera — Toggle camera
+                </Command.Item>
+              )}
               <Command.Item value="cmd-display" onSelect={() => setInput("/display")}>
                 <span className="cmdk-icon">▣</span>
                 /display — Display mode
@@ -681,23 +839,23 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
             </Command.Group>
           )}
 
-          {!isBrief && !isMind && !isTodo && !isRemind && !isPursuit && !isFood && !isWater && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
+          {!suppressFilter && (
             <Command.Group heading="Go to">
               {quickLinks.map((link) => (
                 <Command.Item
                   key={link.url}
                   value={link.label}
-                  onSelect={() => { window.open(link.url, "_blank"); close(); }}
+                  onSelect={() => { openExternal(link.url); close(); }}
                 >
                   <span className="cmdk-icon">↗</span>
                   {link.label}
-                  <span className="cmdk-shortcut">{new URL(link.url).hostname}</span>
+                  <span className="cmdk-shortcut">{safeHostname(link.url)}</span>
                 </Command.Item>
               ))}
             </Command.Group>
           )}
 
-          {!isBrief && !isMind && !isTodo && !isRemind && !isPursuit && !isFood && !isWater && !isRecord && !isAlarm && !isDim && !isBright && !isCamera && !isDisplay && !isLogin && !isLogout && !isClear && !isJustSlash && (
+          {!suppressFilter && (
             <Command.Group heading="Actions">
               <Command.Item value="open tv mode" onSelect={() => { window.location.href = "/tv"; close(); }}>
                 <span className="cmdk-icon">▣</span>
@@ -712,13 +870,9 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                 </Command.Item>
               )}
               {authenticated && (
-                <Command.Item value="logout" onSelect={async () => {
-                  setLoggingOut(true);
-                  await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-                  window.location.href = "/access";
-                }}>
+                <Command.Item value="logout" disabled={isBusy} onSelect={handleLogout}>
                   <span className="cmdk-icon">←</span>
-                  {loggingOut ? "Logging out…" : "Log out"}
+                  {busyAction === "Log out" ? "Logging out…" : "Log out"}
                   <span className="cmdk-shortcut">/logout</span>
                 </Command.Item>
               )}
@@ -737,12 +891,12 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                 Set alarm
                 <span className="cmdk-shortcut">/alarm</span>
               </Command.Item>
-              <Command.Item value="dim screen" onSelect={() => setInput("/dim ")}>
+              <Command.Item value="dim screen" onSelect={() => setInput("/dim")}>
                 <span className="cmdk-icon">🌙</span>
                 Dim screen
                 <span className="cmdk-shortcut">/dim</span>
               </Command.Item>
-              <Command.Item value="background brightness" onSelect={() => setInput("/bright ")}>
+              <Command.Item value="background brightness" onSelect={() => setInput("/bright")}>
                 <span className="cmdk-icon">☀</span>
                 Background brightness
                 <span className="cmdk-shortcut">/bright</span>
@@ -780,18 +934,11 @@ export default function CommandPalette({ onAddTodo, cameraEnabled, onCameraToggl
                   </Command.Item>
                   <Command.Item
                     value="play pause mac music"
-                    onSelect={async () => {
-                      await fetch("/api/integrations/music", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ action: "play_pause" }),
-                      }).catch(() => {});
-                      window.dispatchEvent(new CustomEvent("refreshMusic"));
-                      close();
-                    }}
+                    disabled={isBusy}
+                    onSelect={handlePlayPauseMusic}
                   >
                     <span className="cmdk-icon">▷</span>
-                    Play / Pause Mac Music
+                    {busyAction === "Mac Music" ? "Sending…" : "Play / Pause Mac Music"}
                   </Command.Item>
                   <Command.Item
                     value="switch airplay speaker"
