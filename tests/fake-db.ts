@@ -36,6 +36,7 @@ class Query {
   delete() { this.op = "delete"; return this; }
   eq(c: string, v: any) { this.filters.push((r) => r[c] === v); return this; }
   in(c: string, vals: any[]) { this.filters.push((r) => vals.includes(r[c])); return this; }
+  gt(c: string, v: string) { this.filters.push((r) => Date.parse(r[c]) > Date.parse(v)); return this; }
   gte(c: string, v: string) { this.filters.push((r) => Date.parse(r[c]) >= Date.parse(v)); return this; }
   lt(c: string, v: string) { this.filters.push((r) => Date.parse(r[c]) < Date.parse(v)); return this; }
   not(c: string, op: string, v: string) {

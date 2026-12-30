@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth";
+import { NO_STORE, requireAuth } from "@/lib/auth";
 import { isLifeConfigured, lifePost } from "@/lib/life-api";
 
 export const dynamic = "force-dynamic";
@@ -19,12 +19,16 @@ export async function POST(req: Request) {
   const denied = await requireAuth();
   if (denied) return denied;
 
-  let body: Record<string, unknown>;
+  let raw: unknown;
   try {
-    body = (await req.json()) as Record<string, unknown>;
+    raw = await req.json();
   } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+    return Response.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
   }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return Response.json({ error: "Request body must be a JSON object" }, { status: 400, headers: NO_STORE });
+  }
+  const body = raw as Record<string, unknown>;
 
   const repo = typeof body.repo === "string" ? body.repo.trim() : "";
   const title = typeof body.title === "string" ? body.title.trim() : "";
@@ -35,17 +39,17 @@ export async function POST(req: Request) {
     typeof body.issue === "number" && Number.isInteger(body.issue) && body.issue > 0 ? body.issue : undefined;
 
   if (!REPO_RE.test(repo)) {
-    return Response.json({ error: "repo must match owner/name" }, { status: 400 });
+    return Response.json({ error: "repo must match owner/name" }, { status: 400, headers: NO_STORE });
   }
   const [ownerSeg, nameSeg] = repo.split("/");
   if (ownerSeg === "." || ownerSeg === ".." || nameSeg === "." || nameSeg === "..") {
-    return Response.json({ error: "repo must match owner/name" }, { status: 400 });
+    return Response.json({ error: "repo must match owner/name" }, { status: 400, headers: NO_STORE });
   }
   if (!title || title.length > 300) {
-    return Response.json({ error: "title is required (1-300 chars)" }, { status: 400 });
+    return Response.json({ error: "title is required (1-300 chars)" }, { status: 400, headers: NO_STORE });
   }
   if (!url || !isSafeHttpUrl(url)) {
-    return Response.json({ error: "A valid http(s) url is required" }, { status: 400 });
+    return Response.json({ error: "A valid http(s) url is required" }, { status: 400, headers: NO_STORE });
   }
 
   if (!isLifeConfigured()) {
@@ -54,7 +58,7 @@ export async function POST(req: Request) {
         configured: false,
         error: "Set LIFE_API_URL and LIFE_API_TOKEN in Vercel to dispatch to Aria",
       },
-      { status: 503 }
+      { status: 503, headers: NO_STORE }
     );
   }
 
@@ -82,9 +86,12 @@ export async function POST(req: Request) {
   if (!result.ok) {
     return Response.json(
       { configured: true, error: result.error ?? "Failed to dispatch handoff to Aria" },
-      { status: result.status && result.status >= 400 && result.status < 500 ? result.status : 502 }
+      {
+        status: result.status && result.status >= 400 && result.status < 500 ? result.status : 502,
+        headers: NO_STORE,
+      }
     );
   }
 
-  return Response.json({ ok: true, configured: true, handoff: result.data ?? null });
+  return Response.json({ ok: true, configured: true, handoff: result.data ?? null }, { headers: NO_STORE });
 }

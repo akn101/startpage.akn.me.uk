@@ -3,7 +3,7 @@ import { KEY, OWNER, authed, json } from "./helpers";
 
 let mockAuthed = false;
 vi.mock("@/lib/auth", () => ({
-  NO_STORE: { "Cache-Control": "no-store" },
+  NO_STORE: { "Cache-Control": "no-store, private" },
   requireAuth: async () =>
     mockAuthed ? null : Response.json({ error: "Unauthorized" }, { status: 401 }),
   isAuthenticated: async () => mockAuthed,
@@ -334,6 +334,16 @@ describe("unified projects and github-autofix routes", () => {
       expect(r.status).toBe(400);
     }
 
+    // Non-object JSON -> clean 400 with no-store, private
+    const nonObj = await POST(
+      new Request("http://t/api/integrations/github-autofix", {
+        method: "POST",
+        body: "null",
+      })
+    );
+    expect(nonObj.status).toBe(400);
+    expect(nonObj.headers.get("cache-control")).toBe("no-store, private");
+
     // Unsafe URL scheme
     const badUrl = await POST(
       new Request("http://t/api/integrations/github-autofix", {
@@ -342,6 +352,7 @@ describe("unified projects and github-autofix routes", () => {
       })
     );
     expect(badUrl.status).toBe(400);
+    expect(badUrl.headers.get("cache-control")).toBe("no-store, private");
 
     // Unconfigured -> clean 503
     const unconf = await POST(
@@ -351,6 +362,7 @@ describe("unified projects and github-autofix routes", () => {
       })
     );
     expect(unconf.status).toBe(503);
+    expect(unconf.headers.get("cache-control")).toBe("no-store, private");
     expect(await unconf.json()).toMatchObject({
       configured: false,
       error: "Set LIFE_API_URL and LIFE_API_TOKEN in Vercel to dispatch to Aria",
@@ -374,6 +386,7 @@ describe("unified projects and github-autofix routes", () => {
       })
     );
     expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("no-store, private");
     expect(sent).not.toBeNull();
     expect(sent!.url).toMatch(/\/handoffs$/);
     expect(sent!.body).toMatchObject({
