@@ -1,12 +1,13 @@
 "use client";
 
-import { NotificationPayload } from "@/lib/notifications";
+import type { CSSProperties } from "react";
+import { NotificationPayload, type NotifySource } from "@/lib/notifications";
 
-const SOURCE_CONFIG = {
+const SOURCE_CONFIG: Record<NotifySource, { label: string; color: string; icon: string }> = {
   android: { label: "Android", color: "#7ec8a0", icon: "📱" },
-  openclaw: { label: "openclaw", color: "#b48eff", icon: "🤖" },
+  openclaw: { label: "openclaw", color: "#FF5B12", icon: "🤖" },
   aknclient: { label: "aknClient", color: "#ffc88a", icon: "💻" },
-  other:    { label: "notify",   color: "#88c8ff", icon: "🔔" },
+  other: { label: "notify", color: "#88c8ff", icon: "🔔" },
 };
 
 interface ToastProps {
@@ -15,18 +16,27 @@ interface ToastProps {
 }
 
 function Toast({ toast, onDismiss }: ToastProps) {
-  const src = SOURCE_CONFIG[toast.source];
+  const src = SOURCE_CONFIG[toast.source] ?? SOURCE_CONFIG.other;
+  const style = { "--toast-accent": src.color } as CSSProperties;
   return (
-    <div className="toast-item">
-      <span className="toast-icon">{src.icon}</span>
+    <div className="toast-item" style={style}>
+      <span className="toast-icon" aria-hidden="true">{src.icon}</span>
       <div className="toast-content">
         <div className="toast-meta">
           <span className="toast-source" style={{ color: src.color }}>{src.label}</span>
-          <span className="toast-title">{toast.title}</span>
+          {toast.title && <span className="toast-title">{toast.title}</span>}
         </div>
-        <span className="toast-body">{toast.body}</span>
+        {toast.body && <span className="toast-body">{toast.body}</span>}
       </div>
-      <button type="button" className="toast-dismiss" onClick={() => onDismiss(toast.id)}>✕</button>
+      <button
+        type="button"
+        className="toast-dismiss"
+        onClick={() => onDismiss(toast.id)}
+        aria-label="Dismiss notification"
+        title="Dismiss notification"
+      >
+        ✕
+      </button>
     </div>
   );
 }
@@ -39,7 +49,7 @@ interface Props {
 export default function NotificationToast({ toasts, onDismiss }: Props) {
   if (toasts.length === 0) return null;
   return (
-    <div className="toast-stack">
+    <div className="toast-stack" role="status" aria-live="polite" aria-label="Notifications">
       {toasts.map((t) => <Toast key={t.id} toast={t} onDismiss={onDismiss} />)}
     </div>
   );

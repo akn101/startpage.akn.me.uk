@@ -677,6 +677,7 @@ html, body, main {
   flex-direction: column;
   gap: 0.5rem;
   z-index: 100;
+  max-width: calc(100vw - 2rem);
 }
 
 .toast-item {
@@ -686,13 +687,14 @@ html, body, main {
   padding: 0.7rem 0.9rem;
   border-radius: 12px;
   min-width: 240px;
-  max-width: 320px;
+  max-width: min(340px, calc(100vw - 2rem));
   animation: slideUp 0.25s ease-out;
-  background: rgba(12, 10, 22, 0.88);
+  background: rgba(17, 16, 14, 0.92);
   -webkit-backdrop-filter: blur(24px);
   backdrop-filter: blur(24px);
-  border: 1px solid rgba(255,255,255,0.1);
-  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  border: 1px solid rgba(242, 237, 228, 0.12);
+  border-left: 2px solid var(--toast-accent, #FF5B12);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
 }
 
 .toast-source {
@@ -700,26 +702,59 @@ html, body, main {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   font-weight: 600;
+  flex-shrink: 0;
 }
 
-.toast-title { font-size: 0.7rem; color: rgba(255,255,255,0.4); }
-.toast-body  { font-size: 0.8rem; color: rgba(255,255,255,0.85); }
+.toast-title {
+  font-size: 0.72rem;
+  color: rgba(242, 237, 228, 0.62);
+  overflow-wrap: anywhere;
+}
+.toast-body {
+  font-size: 0.8rem;
+  color: rgba(242, 237, 228, 0.9);
+  overflow-wrap: anywhere;
+}
 
 .toast-dismiss {
   margin-left: auto;
   background: none;
   border: none;
-  color: rgba(255,255,255,0.25);
+  border-radius: 4px;
+  color: rgba(242, 237, 228, 0.42);
   cursor: pointer;
   font-size: 0.75rem;
+  line-height: 1;
+  padding: 0.15rem 0.25rem;
   flex-shrink: 0;
-  transition: color 0.15s;
+  transition: color 0.15s, background 0.15s;
 }
-.toast-dismiss:hover { color: rgba(255,255,255,0.7); }
+.toast-dismiss:hover {
+  color: #F2EDE4;
+  background: rgba(242, 237, 228, 0.08);
+}
+.toast-dismiss:focus-visible {
+  color: #F2EDE4;
+  outline: 2px solid #FF5B12;
+  outline-offset: 2px;
+}
 
-.toast-icon    { font-size: 1rem; flex-shrink: 0; }
+.toast-icon    { font-size: 1rem; flex-shrink: 0; line-height: 1.3; }
 .toast-content { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; flex: 1; }
-.toast-meta    { display: flex; align-items: center; gap: 0.4rem; }
+.toast-meta    { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.4rem; }
+
+@media (max-width: 640px) {
+  .toast-stack {
+    bottom: 1rem;
+    right: 1rem;
+    left: 1rem;
+    max-width: none;
+  }
+  .toast-item {
+    min-width: 0;
+    max-width: none;
+  }
+}
 
 /* ─── Weather inner layout ───────────────────────────────── */
 .weather-info    { display: flex; flex-direction: column; gap: 0.1rem; }

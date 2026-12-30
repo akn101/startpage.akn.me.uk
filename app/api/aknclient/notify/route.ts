@@ -1,10 +1,7 @@
 import { AKNCLIENT_NO_STORE, authorizeAknclient, readJsonObject } from "@/lib/aknclient-auth";
-import { storeNotification } from "@/lib/notify";
+import { MAX_NOTIFY_BODY_LEN, MAX_NOTIFY_TITLE_LEN, storeNotification } from "@/lib/notify";
 
 export const dynamic = "force-dynamic";
-
-const MAX_NOTIFY_TITLE_LEN = 200;
-const MAX_NOTIFY_BODY_LEN = 2000;
 
 export async function POST(req: Request) {
   const denied = authorizeAknclient(req);
@@ -26,6 +23,11 @@ export async function POST(req: Request) {
     );
   }
   const { data, error } = await storeNotification({ title, body: message, source: "aknclient" });
-  if (error) return Response.json({ error: error.message }, { status: 500, headers: AKNCLIENT_NO_STORE });
+  if (error || !data) {
+    return Response.json(
+      { error: error?.message ?? "Failed to store notification" },
+      { status: 500, headers: AKNCLIENT_NO_STORE },
+    );
+  }
   return Response.json({ ok: true, id: data.id }, { headers: AKNCLIENT_NO_STORE });
 }

@@ -68,7 +68,7 @@ function useDim() {
 
 export default function Page() {
   const { authenticated } = useAuth();
-  const { toasts, dismiss } = useNotifications();
+  const { toasts, dismiss } = useNotifications(authenticated);
   const { autoDim, manualDim } = useDim();
   const [pendingTodo, setPendingTodo] = useState<string | null>(null);
   const [showDisplay, setShowDisplay] = useState(false);
