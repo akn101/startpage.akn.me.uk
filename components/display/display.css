@@ -93,6 +93,7 @@
 .eink-tab:focus-visible,
 .eink-ctrl:focus-visible,
 .eink-btn:focus-visible,
+.eink-retry-btn:focus-visible,
 .display-close-btn:focus-visible {
   outline: 2px solid var(--eink-ink, #111111);
   outline-offset: 2px;
@@ -268,6 +269,38 @@
   color: var(--eink-muted);
   padding: 0.4rem 0;
   line-height: 1.5;
+}
+
+.eink-state-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.eink-retry-btn {
+  padding: 0.18rem 0.55rem;
+  border: 1px solid var(--eink-rule);
+  background: var(--eink-bg);
+  color: var(--eink-ink);
+  font: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.eink-retry-btn:hover {
+  background: var(--eink-ink);
+  color: var(--eink-bg);
+}
+
+.eink-stale-note {
+  font-weight: 600;
+  opacity: 0.75;
 }
 
 /* ── Glance 2×2 Grid ──────────────────────────────────────── */

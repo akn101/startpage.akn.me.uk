@@ -1,164 +1,105 @@
 "use client";
 
-import { useState, useEffect } from "react";
-
-interface BriefResponse {
-  text?: string;
-  brief?: string;
-  summary?: string;
-  title?: string;
-  highlights?: string[];
-  at?: string;
-  generatedAt?: string;
-}
-
-interface LifeSnapshot {
-  configured?: boolean;
-  brief?: Record<string, unknown> | null;
-  food?: unknown;
-  pursuits?: unknown;
-}
-
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-}
-
-function asArray(v: unknown, ...keys: string[]): Record<string, unknown>[] {
-  if (Array.isArray(v)) return v.filter((x): x is Record<string, unknown> => !!asRecord(x));
-  const rec = asRecord(v);
-  if (!rec) return [];
-  for (const k of keys) {
-    const candidate = rec[k];
-    if (Array.isArray(candidate)) {
-      return candidate.filter((x): x is Record<string, unknown> => !!asRecord(x));
-    }
-  }
-  return [];
-}
-
-function isTodayUtcOrLocal(ts: unknown): boolean {
-  if (typeof ts !== "string") return false;
-  const today = new Date().toISOString().slice(0, 10);
-  const localToday = new Date().toLocaleDateString("en-CA");
-  return ts.startsWith(today) || ts.startsWith(localToday);
-}
-
-function isThisWeek(ts: unknown): boolean {
-  if (typeof ts !== "string") return false;
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return false;
-  const diff = Date.now() - d.getTime();
-  return diff >= -86_400_000 && diff <= 7 * 86_400_000;
-}
-
-function sumField(items: Record<string, unknown>[], field: string): number {
-  return items.reduce((acc, it) => acc + (typeof it[field] === "number" ? (it[field] as number) : 0), 0);
-}
-
-function numFrom(obj: Record<string, unknown> | null, ...paths: string[]): number | null {
-  if (!obj) return null;
-  for (const p of paths) {
-    let cur: unknown = obj;
-    for (const part of p.split(".")) {
-      cur = asRecord(cur)?.[part];
-      if (cur === undefined || cur === null) break;
-    }
-    if (typeof cur === "number" && Number.isFinite(cur)) return cur;
-  }
-  return null;
-}
-
-function fmtSleep(hours: number): string {
-  const r = Math.round(hours * 10) / 10;
-  return `${Number.isInteger(r) ? r.toFixed(0) : r.toFixed(1)}h`;
-}
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useAuth } from "@/context/AuthContext";
+import {
+  fetchPanelJson,
+  formatUpdatedAt,
+  isDisplayAbortError,
+  parseBriefPayload,
+  type DisplayBrief,
+} from "@/lib/display-panels";
+import {
+  extractMomentumStats,
+  formatSleepHours,
+  getMomentumWarning,
+  isLifeSnapshot,
+  type LifeSnapshot,
+} from "@/lib/momentum-panel";
 
 export default function BriefHealthPanel() {
-  const [brief, setBrief] = useState<BriefResponse | null>(null);
-  const [briefState, setBriefState] = useState<"ok" | "auth" | "err">("ok");
+  const { authenticated } = useAuth();
+  const [brief, setBrief] = useState<DisplayBrief | null>(null);
+  const [briefState, setBriefState] = useState<"loading" | "ok" | "auth" | "err">("auth");
   const [life, setLife] = useState<LifeSnapshot | null>(null);
-  const [lifeState, setLifeState] = useState<"ok" | "auth" | "err" | "unconfigured">("ok");
-  const [updated, setUpdated] = useState(() => new Date());
+  const [lifeState, setLifeState] = useState<"loading" | "ok" | "auth" | "err" | "unconfigured">("auth");
+  const [updated, setUpdated] = useState<Date | null>(null);
+
+  const seqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  const load = useCallback(async () => {
+    abortRef.current?.abort();
+    if (!authenticated) {
+      setBrief(null);
+      setBriefState("auth");
+      setLife(null);
+      setLifeState("auth");
+      return;
+    }
+
+    setBriefState((prev) => (prev === "auth" ? "loading" : prev));
+    setLifeState((prev) => (prev === "auth" ? "loading" : prev));
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++seqRef.current;
+
+    const [bRes, lRes] = await Promise.allSettled([
+      fetchPanelJson("/api/brief", { signal: controller.signal }),
+      fetchPanelJson("/api/integrations/life", { signal: controller.signal }),
+    ]);
+
+    if (!mountedRef.current || seq !== seqRef.current || controller.signal.aborted) return;
+
+    if (bRes.status === "fulfilled") {
+      if (bRes.value.kind === "auth") {
+        setBriefState("auth");
+        setBrief(null);
+      } else if (bRes.value.kind === "error") {
+        setBriefState("err");
+      } else {
+        setBrief(parseBriefPayload(bRes.value.data));
+        setBriefState("ok");
+      }
+    } else if (!isDisplayAbortError(bRes.reason)) {
+      setBriefState("err");
+    }
+
+    if (lRes.status === "fulfilled") {
+      if (lRes.value.kind === "auth") {
+        setLifeState("auth");
+        setLife(null);
+      } else if (lRes.value.kind === "error" || !isLifeSnapshot(lRes.value.data)) {
+        setLifeState("err");
+      } else {
+        setLife(lRes.value.data);
+        setLifeState(lRes.value.data.configured ? "ok" : "unconfigured");
+      }
+    } else if (!isDisplayAbortError(lRes.reason)) {
+      setLifeState("err");
+    }
+
+    setUpdated(new Date());
+  }, [authenticated]);
 
   useEffect(() => {
-    const load = async () => {
-      const [bRes, lRes] = await Promise.allSettled([
-        fetch("/api/brief", { cache: "no-store" }),
-        fetch("/api/integrations/life", { cache: "no-store" }),
-      ]);
-
-      if (bRes.status === "fulfilled") {
-        if (bRes.value.status === 401 || bRes.value.status === 423) {
-          setBriefState("auth");
-          setBrief(null);
-        } else if (!bRes.value.ok) {
-          setBriefState("err");
-        } else {
-          const data = (await bRes.value.json().catch(() => null)) as BriefResponse | null;
-          setBrief(data);
-          setBriefState("ok");
-        }
-      } else {
-        setBriefState("err");
-      }
-
-      if (lRes.status === "fulfilled") {
-        if (lRes.value.status === 401 || lRes.value.status === 423) {
-          setLifeState("auth");
-          setLife(null);
-        } else if (!lRes.value.ok) {
-          setLifeState("err");
-        } else {
-          const data = (await lRes.value.json().catch(() => null)) as LifeSnapshot | null;
-          setLife(data);
-          setLifeState(data?.configured === false ? "unconfigured" : "ok");
-        }
-      } else {
-        setLifeState("err");
-      }
-
-      setUpdated(new Date());
+    mountedRef.current = true;
+    void load();
+    const id = setInterval(() => void load(), 10 * 60 * 1000);
+    const onRefresh = () => void load();
+    window.addEventListener("refreshData", onRefresh);
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      clearInterval(id);
+      window.removeEventListener("refreshData", onRefresh);
     };
+  }, [load]);
 
-    load();
-    const id = setInterval(load, 10 * 60 * 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  const briefText = brief?.text || brief?.brief || brief?.summary || "";
-  const briefTime = brief?.at || brief?.generatedAt;
-  const lifeBrief = asRecord(life?.brief);
-  const foodRec = asRecord(life?.food);
-  const pursuitsRec = asRecord(life?.pursuits);
-  const foodEntries = asArray(life?.food, "entries", "items", "food", "logs");
-  const pursuitEntries = asArray(life?.pursuits, "entries", "items", "pursuits", "sessions", "logs");
-  const todayFood = foodEntries.filter((f) => isTodayUtcOrLocal(f.date ?? f.logged_at ?? f.created_at ?? f.timestamp));
-
-  const sleepHours =
-    numFrom(lifeBrief, "health.sleep_hours", "sleep.hours", "sleep_hours") ??
-    (() => {
-      const mins = numFrom(lifeBrief, "health.sleep_minutes", "sleep.minutes", "sleep_minutes");
-      return mins !== null ? Math.round((mins / 60) * 10) / 10 : null;
-    })();
-  const steps = numFrom(lifeBrief, "health.steps", "steps", "activity.steps");
-  const waterMl =
-    numFrom(foodRec, "today.water_ml", "totals.water_ml", "water_today_ml") ??
-    (todayFood.length > 0 ? Math.round(sumField(todayFood, "water_ml")) : null);
-  const kcal =
-    numFrom(foodRec, "today.calories", "totals.calories", "calories_today") ??
-    (todayFood.length > 0 ? Math.round(sumField(todayFood, "calories")) : null);
-  const pursuitsToday =
-    numFrom(pursuitsRec, "today_count", "summary.today_count") ??
-    (pursuitEntries.length > 0
-      ? pursuitEntries.filter((p) => isTodayUtcOrLocal(p.date ?? p.logged_at ?? p.created_at ?? p.started_at)).length
-      : null);
-  const pursuitsWeek =
-    numFrom(pursuitsRec, "week_count", "summary.week_count") ??
-    (pursuitEntries.length > 0
-      ? pursuitEntries.filter((p) => isThisWeek(p.date ?? p.logged_at ?? p.created_at ?? p.started_at)).length
-      : null);
-
-  const updStr = updated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const stats = life ? extractMomentumStats(life) : null;
+  const lifeWarning = life ? getMomentumWarning(life) : null;
+  const updStr = formatUpdatedAt(updated);
 
   return (
     <>
@@ -170,23 +111,31 @@ export default function BriefHealthPanel() {
       <div className="eink-split">
         <section className="eink-col">
           <div className="eink-section-head">
-            <span>Daily Brief</span>
-            {briefTime && (
-              <span className="eink-section-count">
-                {new Date(briefTime).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
-              </span>
-            )}
+            <span>
+              Daily Brief
+              {briefState === "err" && brief ? <span className="eink-stale-note"> · Stale</span> : null}
+            </span>
+            {brief?.timeLabel && <span className="eink-section-count">{brief.timeLabel}</span>}
           </div>
 
           {briefState === "auth" ? (
             <div className="eink-state">Sign in at /access (unlock PIN on TV) to read your brief.</div>
-          ) : briefState === "err" ? (
-            <div className="eink-state">Brief unavailable right now.</div>
-          ) : briefText ? (
+          ) : briefState === "loading" && !brief ? (
+            <div className="eink-state">Loading daily brief…</div>
+          ) : briefState === "err" && !brief ? (
+            <div className="eink-state-row">
+              <span className="eink-state">Brief unavailable right now.</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
+          ) : brief?.text ? (
             <>
-              {brief?.title && <div className="eink-brief-title">{brief.title}</div>}
-              <div className="eink-brief-summary">{briefText}</div>
+              {brief.title && <div className="eink-brief-title">{brief.title}</div>}
+              <div className="eink-brief-summary">{brief.text}</div>
             </>
+          ) : brief?.title ? (
+            <div className="eink-brief-title">{brief.title}</div>
           ) : (
             <div className="eink-state">No brief generated yet.</div>
           )}
@@ -194,42 +143,65 @@ export default function BriefHealthPanel() {
 
         <section className="eink-col">
           <div className="eink-section-head">
-            <span>Momentum &amp; Health</span>
+            <span>
+              Momentum &amp; Health
+              {lifeState === "err" && stats ? <span className="eink-stale-note"> · Stale</span> : null}
+            </span>
+            {lifeWarning && <span className="eink-section-count">{lifeWarning}</span>}
           </div>
 
           {lifeState === "auth" ? (
             <div className="eink-state">Sign in at /access to view health metrics.</div>
           ) : lifeState === "unconfigured" ? (
             <div className="eink-state">Life API not configured.</div>
-          ) : lifeState === "err" ? (
-            <div className="eink-state">Health snapshot unavailable.</div>
-          ) : (
+          ) : lifeState === "err" && !stats ? (
+            <div className="eink-state-row">
+              <span className="eink-state">Health snapshot unavailable.</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
+          ) : stats ? (
             <div className="eink-metrics-grid">
               <div className="eink-metric-cell">
-                <div className="eink-metric-val">{sleepHours !== null ? fmtSleep(sleepHours) : "—"}</div>
+                <div className="eink-metric-val">
+                  {stats.sleepHours !== null ? formatSleepHours(stats.sleepHours) : "—"}
+                </div>
                 <div className="eink-metric-lbl">Sleep</div>
               </div>
               <div className="eink-metric-cell">
-                <div className="eink-metric-val">{steps !== null ? Math.round(steps).toLocaleString("en-GB") : "—"}</div>
+                <div className="eink-metric-val">
+                  {stats.steps !== null ? Math.round(stats.steps).toLocaleString("en-GB") : "—"}
+                </div>
                 <div className="eink-metric-lbl">Steps</div>
               </div>
               <div className="eink-metric-cell">
-                <div className="eink-metric-val">{waterMl !== null ? `${Math.round(waterMl)}ml` : "—"}</div>
+                <div className="eink-metric-val">
+                  {stats.waterMl !== null ? `${Math.round(stats.waterMl)}ml` : "—"}
+                </div>
                 <div className="eink-metric-lbl">Water</div>
               </div>
               <div className="eink-metric-cell">
-                <div className="eink-metric-val">{kcal !== null ? Math.round(kcal) : "—"}</div>
+                <div className="eink-metric-val">
+                  {stats.calories !== null ? Math.round(stats.calories) : "—"}
+                </div>
                 <div className="eink-metric-lbl">Calories</div>
               </div>
               <div className="eink-metric-cell">
-                <div className="eink-metric-val">{pursuitsToday !== null ? pursuitsToday : "—"}</div>
+                <div className="eink-metric-val">
+                  {stats.pursuitsToday !== null ? stats.pursuitsToday : "—"}
+                </div>
                 <div className="eink-metric-lbl">Pursuits today</div>
               </div>
               <div className="eink-metric-cell">
-                <div className="eink-metric-val">{pursuitsWeek !== null ? pursuitsWeek : "—"}</div>
+                <div className="eink-metric-val">
+                  {stats.pursuitsWeek !== null ? stats.pursuitsWeek : "—"}
+                </div>
                 <div className="eink-metric-lbl">Pursuits 7d</div>
               </div>
             </div>
+          ) : (
+            <div className="eink-state">Loading health snapshot…</div>
           )}
         </section>
       </div>

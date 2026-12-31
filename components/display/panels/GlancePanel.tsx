@@ -1,41 +1,149 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useAuth } from "@/context/AuthContext";
+import type { CalEvent } from "@/lib/calendar-widget";
+import {
+  extractMacPlayingLabel,
+  extractNextAlarm,
+  extractSubsonicPlayingLabel,
+  fetchPanelJson,
+  formatClockTime,
+  formatDisplayEventWhen,
+  formatUpdatedAt,
+  isDisplayAbortError,
+  selectNextDisplayEvent,
+  type DisplayAlarm,
+} from "@/lib/display-panels";
 import {
   fetchWeatherCached,
   formatWeatherLocation,
   interpretWeather,
   type WeatherData,
 } from "@/lib/weather";
-interface CalEvent { uid: string; summary: string; start: string; end: string; allDay: boolean }
-interface Alarm { id: string; time: string; label: string; enabled: boolean }
-interface MacMusicState {
-  playing?: boolean;
-  track?: { title?: string; artist?: string } | null;
-  title?: string;
-  artist?: string;
-}
-interface MusicApiFallback {
-  subsonic?: {
-    nowPlaying?: Array<{ title?: string; artist?: string | null }>;
-  };
-}
-
-function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-}
 
 export default function GlancePanel({ showSeconds = false }: { showSeconds?: boolean }) {
+  const { authenticated } = useAuth();
   const [now, setNow] = useState(() => new Date());
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [weatherState, setWeatherState] = useState<"loading" | "ok" | "err">("loading");
   const [nextEvent, setNextEvent] = useState<CalEvent | null>(null);
-  const [calState, setCalState] = useState<"ok" | "auth" | "err">("ok");
-  const [nextAlarm, setNextAlarm] = useState<Alarm | null>(null);
+  const [calState, setCalState] = useState<"loading" | "ok" | "auth" | "err">("auth");
+  const [nextAlarm, setNextAlarm] = useState<DisplayAlarm | null>(null);
+  const [alarmLoaded, setAlarmLoaded] = useState(false);
+  const [alarmErr, setAlarmErr] = useState(false);
   const [nowPlaying, setNowPlaying] = useState<string | null>(null);
-  const [updated, setUpdated] = useState(() => new Date());
+  const [updated, setUpdated] = useState<Date | null>(null);
+
+  const seqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  const load = useCallback(
+    async (force = false) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const seq = ++seqRef.current;
+
+      if (!authenticated) {
+        setCalState("auth");
+        setNextEvent(null);
+        setNextAlarm(null);
+        setAlarmLoaded(false);
+        setAlarmErr(false);
+        setNowPlaying(null);
+      } else {
+        setCalState((prev) => (prev === "auth" ? "loading" : prev));
+      }
+
+      const [wRes, calRes, alarmRes, musicRes] = await Promise.allSettled([
+        fetchWeatherCached({ force }),
+        authenticated
+          ? fetchPanelJson("/api/integrations/calendar", { signal: controller.signal })
+          : Promise.resolve(null),
+        authenticated
+          ? fetchPanelJson("/api/data/alarms", { signal: controller.signal })
+          : Promise.resolve(null),
+        authenticated
+          ? fetchPanelJson("/api/music/mac", { signal: controller.signal })
+          : Promise.resolve(null),
+      ]);
+
+      if (!mountedRef.current || seq !== seqRef.current || controller.signal.aborted) return;
+
+      if (wRes.status === "fulfilled") {
+        setWeather(wRes.value);
+        setWeatherState("ok");
+      } else {
+        setWeatherState("err");
+      }
+
+      if (authenticated) {
+        if (calRes.status === "fulfilled" && calRes.value) {
+          if (calRes.value.kind === "auth") {
+            setCalState("auth");
+            setNextEvent(null);
+          } else if (calRes.value.kind === "error") {
+            setCalState("err");
+          } else {
+            setNextEvent(selectNextDisplayEvent(calRes.value.data));
+            setCalState("ok");
+          }
+        } else if (calRes.status === "rejected" && !isDisplayAbortError(calRes.reason)) {
+          setCalState("err");
+        }
+
+        if (alarmRes.status === "fulfilled" && alarmRes.value) {
+          if (alarmRes.value.kind === "auth") {
+            setNextAlarm(null);
+            setAlarmLoaded(true);
+            setAlarmErr(false);
+          } else if (alarmRes.value.kind === "error") {
+            setAlarmLoaded(true);
+            setAlarmErr(true);
+          } else {
+            setNextAlarm(extractNextAlarm(alarmRes.value.data));
+            setAlarmLoaded(true);
+            setAlarmErr(false);
+          }
+        } else if (alarmRes.status === "rejected" && !isDisplayAbortError(alarmRes.reason)) {
+          setAlarmLoaded(true);
+          setAlarmErr(true);
+        }
+
+        let playingLabel: string | null = null;
+        let macAuthBlocked = false;
+        if (musicRes.status === "fulfilled" && musicRes.value) {
+          if (musicRes.value.kind === "auth") {
+            macAuthBlocked = true;
+          } else if (musicRes.value.kind === "ok") {
+            playingLabel = extractMacPlayingLabel(musicRes.value.data);
+          }
+        }
+
+        if (!playingLabel && !macAuthBlocked) {
+          try {
+            const fallback = await fetchPanelJson("/api/integrations/music", {
+              signal: controller.signal,
+            });
+            if (!mountedRef.current || seq !== seqRef.current || controller.signal.aborted) return;
+            if (fallback.kind === "ok") {
+              playingLabel = extractSubsonicPlayingLabel(fallback.data);
+            }
+          } catch (err) {
+            if (isDisplayAbortError(err)) return;
+          }
+        }
+
+        if (!mountedRef.current || seq !== seqRef.current || controller.signal.aborted) return;
+        setNowPlaying(playingLabel);
+      }
+
+      setUpdated(new Date());
+    },
+    [authenticated]
+  );
 
   // Default to minute-boundary ticks to eliminate 1Hz e-ink flicker
   useEffect(() => {
@@ -57,105 +165,30 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
   }, [showSeconds]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const load = async () => {
-      const [w, cal, alarms, music] = await Promise.allSettled([
-        fetchWeatherCached(),
-        fetch("/api/integrations/calendar", { cache: "no-store" }),
-        fetch("/api/data/alarms", { cache: "no-store" }),
-        fetch("/api/music/mac", { cache: "no-store" }),
-      ]);
-      if (cancelled) return;
-
-      if (w.status === "fulfilled") {
-        setWeather(w.value);
-        setWeatherState("ok");
-      } else {
-        setWeatherState("err");
-      }
-
-      if (cal.status === "fulfilled") {
-        if (cal.value.status === 401 || cal.value.status === 423) {
-          setCalState("auth");
-          setNextEvent(null);
-        } else if (!cal.value.ok) {
-          setCalState("err");
-        } else {
-          const raw = await cal.value.json().catch(() => null);
-          if (cancelled) return;
-          const events: CalEvent[] = Array.isArray(raw) ? raw : (raw?.events ?? []);
-          setCalState("ok");
-          const nowMs = Date.now();
-          const upcoming =
-            events.find((e) => e.allDay || Date.parse(e.end || e.start) >= nowMs) ??
-            events[0] ??
-            null;
-          setNextEvent(upcoming);
-        }
-      } else {
-        setCalState("err");
-      }
-
-      if (alarms.status === "fulfilled" && alarms.value.ok) {
-        const raw = await alarms.value.json().catch(() => null);
-        if (cancelled) return;
-        const list: Alarm[] = Array.isArray(raw) ? raw : (raw?.alarms ?? []);
-        const enabled = list.filter((a) => a.enabled).sort((a, b) => a.time.localeCompare(b.time));
-        setNextAlarm(enabled[0] ?? null);
-      }
-
-      let playingLabel: string | null = null;
-      if (music.status === "fulfilled" && music.value.ok) {
-        const m = (await music.value.json().catch(() => null)) as MacMusicState | null;
-        if (cancelled) return;
-        const title = m?.track?.title ?? m?.title;
-        const artist = m?.track?.artist ?? m?.artist;
-        if (m?.playing && title) {
-          playingLabel = artist ? `${title} — ${artist}` : title;
-        }
-      }
-
-      if (!playingLabel) {
-        try {
-          const fallbackRes = await fetch("/api/integrations/music", { cache: "no-store" });
-          if (fallbackRes.ok) {
-            const fm = (await fallbackRes.json().catch(() => null)) as MusicApiFallback | null;
-            if (cancelled) return;
-            const np = fm?.subsonic?.nowPlaying?.[0];
-            if (np?.title) {
-              playingLabel = np.artist ? `${np.title} — ${np.artist}` : np.title;
-            }
-          }
-        } catch {
-          // Ignore fallback errors
-        }
-      }
-
-      if (cancelled) return;
-      setNowPlaying(playingLabel);
-
-      setUpdated(new Date());
-    };
-
-    void load();
+    mountedRef.current = true;
+    void load(false);
     const id = setInterval(() => {
-      void load();
+      void load(false);
     }, 5 * 60 * 1000);
+    const onRefresh = () => void load(true);
+    window.addEventListener("refreshData", onRefresh);
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
+      abortRef.current?.abort();
       clearInterval(id);
+      window.removeEventListener("refreshData", onRefresh);
     };
-  }, []);
+  }, [load]);
 
-  const timeStr = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const timeStr = formatClockTime(now);
   const secStr = String(now.getSeconds()).padStart(2, "0");
   const dateStr = now.toLocaleDateString("en-GB", {
     weekday: "long",
     day: "numeric",
     month: "long",
   });
-  const updStr = updated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const updStr = formatUpdatedAt(updated);
+  const nextEventWhen = nextEvent ? formatDisplayEventWhen(nextEvent, now) : "";
 
   return (
     <>
@@ -187,25 +220,38 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
                 {weatherState === "err" ? " · Stale" : ""}
               </div>
             </>
+          ) : weatherState === "loading" ? (
+            <div className="eink-state">Loading weather…</div>
           ) : (
-            <div className="eink-state">
-              {weatherState === "loading" ? "Loading weather…" : "Weather unavailable"}
+            <div className="eink-state-row">
+              <span className="eink-state">Weather unavailable</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load(true)}>
+                Retry
+              </button>
             </div>
           )}
         </div>
 
         <div className="eink-cell">
-          <div className="eink-cell-label">Next event</div>
+          <div className="eink-cell-label">
+            Next event
+            {calState === "err" && nextEvent ? <span className="eink-stale-note"> · Stale</span> : null}
+          </div>
           {calState === "auth" ? (
             <div className="eink-state">Sign in at /access</div>
-          ) : calState === "err" ? (
-            <div className="eink-state">Calendar unavailable</div>
+          ) : calState === "loading" && !nextEvent ? (
+            <div className="eink-state">Loading calendar…</div>
+          ) : calState === "err" && !nextEvent ? (
+            <div className="eink-state-row">
+              <span className="eink-state">Calendar unavailable</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load(true)}>
+                Retry
+              </button>
+            </div>
           ) : nextEvent ? (
             <>
               <div className="eink-big-val">{nextEvent.summary}</div>
-              <div className="eink-sub-val">
-                {nextEvent.allDay ? "All day" : fmtTime(nextEvent.start)}
-              </div>
+              {nextEventWhen && <div className="eink-sub-val">{nextEventWhen}</div>}
             </>
           ) : (
             <div className="eink-state">No upcoming events</div>
@@ -213,12 +259,20 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
         </div>
 
         <div className="eink-cell">
-          <div className="eink-cell-label">{nowPlaying ? "Now playing" : "Next alarm"}</div>
-          {nowPlaying ? (
+          <div className="eink-cell-label">
+            {nowPlaying ? "Now playing" : "Next alarm"}
+            {alarmErr && nextAlarm ? <span className="eink-stale-note"> · Stale</span> : null}
+          </div>
+          {!authenticated ? (
+            <div className="eink-state">Sign in at /access</div>
+          ) : nowPlaying ? (
             <>
               <div className="eink-big-val">{nowPlaying}</div>
               {nextAlarm && (
-                <div className="eink-sub-val">Alarm {nextAlarm.time}{nextAlarm.label ? ` · ${nextAlarm.label}` : ""}</div>
+                <div className="eink-sub-val">
+                  Alarm {nextAlarm.time}
+                  {nextAlarm.label ? ` · ${nextAlarm.label}` : ""}
+                </div>
               )}
             </>
           ) : nextAlarm ? (
@@ -226,6 +280,15 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
               <div className="eink-big-val">{nextAlarm.time}</div>
               <div className="eink-sub-val">{nextAlarm.label || "Alarm set"}</div>
             </>
+          ) : alarmErr ? (
+            <div className="eink-state-row">
+              <span className="eink-state">Alarms unavailable</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load(true)}>
+                Retry
+              </button>
+            </div>
+          ) : !alarmLoaded ? (
+            <div className="eink-state">Loading…</div>
           ) : (
             <div className="eink-state">No active alarms</div>
           )}

@@ -1,101 +1,135 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useAuth } from "@/context/AuthContext";
+import {
+  ciBadge,
+  extractDevGrid,
+  fetchPanelJson,
+  filterActiveProjects,
+  formatUpdatedAt,
+  isDisplayAbortError,
+  type DisplayGridSummary,
+  type DisplayProject,
+} from "@/lib/display-panels";
+import { contribClass, parseGithubData, type GitHubItem } from "@/lib/github-widget";
 
-interface ProjectItem { id?: string; name: string; status?: string; category?: string }
-interface PRItem { title: string; repo?: string; url?: string; ci?: string | null; number?: number }
-interface ContribDay { date: string; contributionCount: number }
-interface ContribWeek { contributionDays: ContribDay[] }
-
-function level(count: number): number {
-  if (count <= 0) return 0;
-  if (count <= 2) return 1;
-  if (count <= 5) return 2;
-  if (count <= 9) return 3;
-  return 4;
-}
-
-function ciTag(ci?: string | null): { text: string; solid: boolean } {
-  const s = (ci || "").toLowerCase();
-  if (s === "success" || s === "pass" || s === "passed") return { text: "PASS", solid: false };
-  if (s === "failure" || s === "failed" || s === "error") return { text: "FAIL", solid: true };
-  if (s === "pending" || s === "in_progress") return { text: "RUN", solid: false };
-  return { text: "OPEN", solid: false };
+function gridLevel(count: number): number {
+  const cls = contribClass(count);
+  return Number(cls.slice(-1)) || 0;
 }
 
 export default function DevPanel() {
-  const [projects, setProjects] = useState<ProjectItem[]>([]);
-  const [projState, setProjState] = useState<"ok" | "auth" | "err">("ok");
-  const [prs, setPrs] = useState<PRItem[]>([]);
-  const [prState, setPrState] = useState<"ok" | "auth" | "err">("ok");
-  const [weeks, setWeeks] = useState<ContribWeek[]>([]);
-  const [total, setTotal] = useState(0);
-  const [streak, setStreak] = useState(0);
-  const [updated, setUpdated] = useState(() => new Date());
+  const { authenticated } = useAuth();
+  const [projects, setProjects] = useState<DisplayProject[]>([]);
+  const [projState, setProjState] = useState<"loading" | "ok" | "auth" | "err">("auth");
+  const [prs, setPrs] = useState<GitHubItem[]>([]);
+  const [prState, setPrState] = useState<"loading" | "ok" | "auth" | "err">("auth");
+  const [grid, setGrid] = useState<DisplayGridSummary | null>(null);
+  const [gridState, setGridState] = useState<"loading" | "ok" | "auth" | "err">("auth");
+  const [updated, setUpdated] = useState<Date | null>(null);
+
+  const seqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  const load = useCallback(async () => {
+    abortRef.current?.abort();
+    if (!authenticated) {
+      setProjects([]);
+      setProjState("auth");
+      setPrs([]);
+      setPrState("auth");
+      setGrid(null);
+      setGridState("auth");
+      return;
+    }
+
+    setProjState((prev) => (prev === "auth" ? "loading" : prev));
+    setPrState((prev) => (prev === "auth" ? "loading" : prev));
+    setGridState((prev) => (prev === "auth" ? "loading" : prev));
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++seqRef.current;
+
+    const [pRes, gRes, ghRes] = await Promise.allSettled([
+      fetchPanelJson("/api/integrations/projects", { signal: controller.signal }),
+      fetchPanelJson("/api/display/github-grid", { signal: controller.signal }),
+      fetchPanelJson("/api/integrations/github", { signal: controller.signal }),
+    ]);
+
+    if (!mountedRef.current || seq !== seqRef.current || controller.signal.aborted) return;
+
+    if (pRes.status === "fulfilled") {
+      if (pRes.value.kind === "auth") {
+        setProjState("auth");
+        setProjects([]);
+      } else if (pRes.value.kind === "error") {
+        setProjState("err");
+      } else {
+        setProjects(filterActiveProjects(pRes.value.data, 5));
+        setProjState("ok");
+      }
+    } else if (!isDisplayAbortError(pRes.reason)) {
+      setProjState("err");
+    }
+
+    if (gRes.status === "fulfilled") {
+      if (gRes.value.kind === "auth") {
+        setGridState("auth");
+        setGrid(null);
+      } else if (gRes.value.kind === "error") {
+        setGridState("err");
+      } else {
+        const parsedGrid = extractDevGrid(gRes.value.data, 20);
+        if (parsedGrid) {
+          setGrid(parsedGrid);
+          setGridState("ok");
+        } else {
+          setGridState("err");
+        }
+      }
+    } else if (!isDisplayAbortError(gRes.reason)) {
+      setGridState("err");
+    }
+
+    if (ghRes.status === "fulfilled") {
+      if (ghRes.value.kind === "auth") {
+        setPrState("auth");
+        setPrs([]);
+      } else if (ghRes.value.kind === "error") {
+        setPrState("err");
+      } else {
+        const parsed = parseGithubData(ghRes.value.data);
+        if (parsed) {
+          setPrs(parsed.prs.slice(0, 8));
+          setPrState("ok");
+        } else {
+          setPrState("err");
+        }
+      }
+    } else if (!isDisplayAbortError(ghRes.reason)) {
+      setPrState("err");
+    }
+
+    setUpdated(new Date());
+  }, [authenticated]);
 
   useEffect(() => {
-    const load = async () => {
-      const [pRes, gRes, ghRes] = await Promise.allSettled([
-        fetch("/api/integrations/projects", { cache: "no-store" }),
-        fetch("/api/display/github-grid", { cache: "no-store" }),
-        fetch("/api/integrations/github", { cache: "no-store" }),
-      ]);
-
-      if (pRes.status === "fulfilled") {
-        if (pRes.value.status === 401 || pRes.value.status === 423) {
-          setProjState("auth");
-          setProjects([]);
-        } else if (!pRes.value.ok) {
-          setProjState("err");
-        } else {
-          const data = await pRes.value.json().catch(() => null);
-          const list = Array.isArray(data?.projects) ? (data.projects as ProjectItem[]) : [];
-          setProjects(
-            list.filter((p) => !["archived", "complete", "done"].includes((p.status || "").toLowerCase())).slice(0, 5)
-          );
-          setProjState("ok");
-        }
-      } else {
-        setProjState("err");
-      }
-
-      if (gRes.status === "fulfilled" && gRes.value.ok) {
-        const g = await gRes.value.json().catch(() => null);
-        setWeeks(Array.isArray(g?.weeks) ? g.weeks.slice(-20) : []);
-        setTotal(typeof g?.totalContributions === "number" ? g.totalContributions : 0);
-        setStreak(typeof g?.streak === "number" ? g.streak : 0);
-      }
-
-      if (ghRes.status === "fulfilled") {
-        if (ghRes.value.status === 401 || ghRes.value.status === 423) {
-          setPrState("auth");
-          setPrs([]);
-        } else if (!ghRes.value.ok) {
-          setPrState("err");
-        } else {
-          const d = await ghRes.value.json().catch(() => null);
-          setPrs(Array.isArray(d?.prs) ? d.prs.slice(0, 8) : []);
-          setPrState("ok");
-        }
-      } else {
-        setPrState("err");
-      }
-
-      setUpdated(new Date());
+    mountedRef.current = true;
+    void load();
+    const id = setInterval(() => void load(), 5 * 60 * 1000);
+    const onRefresh = () => void load();
+    window.addEventListener("refreshData", onRefresh);
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      clearInterval(id);
+      window.removeEventListener("refreshData", onRefresh);
     };
+  }, [load]);
 
-    load();
-    const id = setInterval(load, 5 * 60 * 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  const updStr = updated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  const days: (ContribDay | null)[] = [];
-  for (const w of weeks) {
-    for (let i = 0; i < 7; i++) {
-      days.push(w.contributionDays?.[i] ?? null);
-    }
-  }
+  const updStr = formatUpdatedAt(updated);
 
   return (
     <>
@@ -107,20 +141,30 @@ export default function DevPanel() {
       <div className="eink-split">
         <section className="eink-col">
           <div className="eink-section-head">
-            <span>Active Projects</span>
+            <span>
+              Active Projects
+              {projState === "err" && projects.length > 0 ? <span className="eink-stale-note"> · Stale</span> : null}
+            </span>
             {projects.length > 0 && <span className="eink-section-count">{projects.length}</span>}
           </div>
 
           {projState === "auth" ? (
             <div className="eink-state">Sign in at /access to load projects.</div>
-          ) : projState === "err" ? (
-            <div className="eink-state">Projects unavailable.</div>
+          ) : projState === "loading" && projects.length === 0 ? (
+            <div className="eink-state">Loading projects…</div>
+          ) : projState === "err" && projects.length === 0 ? (
+            <div className="eink-state-row">
+              <span className="eink-state">Projects unavailable.</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
           ) : projects.length === 0 ? (
             <div className="eink-state">No active projects.</div>
           ) : (
             <div className="eink-list">
-              {projects.map((p, i) => (
-                <div key={p.id || p.name || i} className="eink-row">
+              {projects.map((p) => (
+                <div key={p.id} className="eink-row">
                   <span className="eink-row-main">◆ {p.name}</span>
                   {p.category && <span className="eink-badge">{p.category}</span>}
                 </div>
@@ -128,43 +172,65 @@ export default function DevPanel() {
             </div>
           )}
 
-          {days.length > 0 && (
+          {grid && grid.days.length > 0 ? (
             <div className="eink-gh-wrap" style={{ marginTop: "auto" }}>
               <div className="eink-section-head">
-                <span>GitHub Activity</span>
-                <span className="eink-section-count">{total} total · {streak}d streak</span>
+                <span>
+                  GitHub Activity
+                  {gridState === "err" ? <span className="eink-stale-note"> · Stale</span> : null}
+                </span>
+                <span className="eink-section-count">
+                  {grid.total} total · {grid.streak}d streak
+                </span>
               </div>
               <div className="eink-gh-grid">
-                {days.map((d, i) => (
+                {grid.days.map((d, i) => (
                   <span
                     key={d?.date || `pad-${i}`}
-                    className={`eink-gh-sq eink-gh-lvl-${d ? level(d.contributionCount) : 0}`}
+                    className={`eink-gh-sq eink-gh-lvl-${d ? gridLevel(d.contributionCount) : 0}`}
                     title={d ? `${d.date}: ${d.contributionCount}` : ""}
                   />
                 ))}
               </div>
             </div>
-          )}
+          ) : gridState === "err" ? (
+            <div className="eink-state-row" style={{ marginTop: "auto" }}>
+              <span className="eink-state">Activity grid unavailable.</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
+          ) : null}
         </section>
 
         <section className="eink-col">
           <div className="eink-section-head">
-            <span>Open Pull Requests</span>
+            <span>
+              Open Pull Requests
+              {prState === "err" && prs.length > 0 ? <span className="eink-stale-note"> · Stale</span> : null}
+            </span>
             {prs.length > 0 && <span className="eink-section-count">{prs.length}</span>}
           </div>
 
           {prState === "auth" ? (
             <div className="eink-state">Sign in at /access to load GitHub PRs.</div>
-          ) : prState === "err" ? (
-            <div className="eink-state">GitHub PRs unavailable.</div>
+          ) : prState === "loading" && prs.length === 0 ? (
+            <div className="eink-state">Loading GitHub PRs…</div>
+          ) : prState === "err" && prs.length === 0 ? (
+            <div className="eink-state-row">
+              <span className="eink-state">GitHub PRs unavailable.</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
           ) : prs.length === 0 ? (
             <div className="eink-state">No open PRs.</div>
           ) : (
             <div className="eink-list">
-              {prs.map((pr, i) => {
-                const tag = ciTag(pr.ci);
+              {prs.map((pr) => {
+                const tag = ciBadge(pr.ci);
                 return (
-                  <div key={pr.url || `${pr.repo}-${pr.title}-${i}`} className="eink-row">
+                  <div key={pr.url} className="eink-row">
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div className="eink-row-main">{pr.title}</div>
                       {pr.repo && <div className="eink-row-sub">{pr.repo}</div>}
