@@ -351,18 +351,114 @@ html, body, main {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  min-width: 0;
+}
+
+.weather-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.weather-emoji {
+  font-size: 1.6rem;
+  flex-shrink: 0;
 }
 
 .weather-temp {
   font-size: 1.6rem;
   font-weight: 200;
-  color: rgba(255,255,255,0.9);
+  color: #F2EDE4;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
 }
 
 .weather-meta {
   font-size: 0.65rem;
-  color: rgba(255,255,255,0.3);
-  letter-spacing: 0.05em;
+  color: rgba(242, 237, 228, 0.62);
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weather-stale-note {
+  font-size: 0.58rem;
+  color: rgba(255, 142, 91, 0.9);
+  letter-spacing: 0.03em;
+}
+
+.weather-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.weather-error {
+  font-size: 0.68rem;
+  color: rgba(242, 237, 228, 0.72);
+}
+
+.weather-retry-btn,
+.weather-refresh-btn {
+  background: rgba(255, 91, 18, 0.14);
+  border: 1px solid rgba(255, 91, 18, 0.34);
+  color: #F2EDE4;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.weather-retry-btn {
+  border-radius: 999px;
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+  padding: 0.18rem 0.56rem;
+}
+
+.weather-refresh-btn {
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(242, 237, 228, 0.04);
+  border-color: rgba(242, 237, 228, 0.12);
+  color: rgba(242, 237, 228, 0.55);
+}
+
+.weather-retry-btn:hover:not(:disabled),
+.weather-refresh-btn:hover:not(:disabled) {
+  background: rgba(255, 91, 18, 0.24);
+  border-color: rgba(255, 91, 18, 0.55);
+  color: #F2EDE4;
+}
+
+.weather-refresh-btn.is-error {
+  background: rgba(255, 91, 18, 0.16);
+  border-color: rgba(255, 91, 18, 0.42);
+  color: #FF8E5B;
+}
+
+.weather-retry-btn:disabled,
+.weather-refresh-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.weather-retry-btn:focus-visible,
+.weather-refresh-btn:focus-visible {
+  outline: 2px solid #FF5B12;
+  outline-offset: 2px;
 }
 
 /* ─── Todos ──────────────────────────────────────────────── */
@@ -757,9 +853,7 @@ html, body, main {
 }
 
 /* ─── Weather inner layout ───────────────────────────────── */
-.weather-info    { display: flex; flex-direction: column; gap: 0.1rem; }
-.weather-emoji   { font-size: 1.6rem; }
-.weather-loading { font-size: 0.65rem; color: rgba(255,255,255,0.25); }
+.weather-loading { font-size: 0.65rem; color: rgba(242, 237, 228, 0.48); }
 
 /* ─── Hint ───────────────────────────────────────────────── */
 .kbd-hint {

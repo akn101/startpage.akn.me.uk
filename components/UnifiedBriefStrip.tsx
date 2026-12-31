@@ -3,7 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { fetchWeatherCached, interpretWeather, WeatherData } from "@/lib/weather";
+import {
+  fetchWeatherCached,
+  formatWeatherLocation,
+  interpretWeather,
+  type WeatherData,
+} from "@/lib/weather";
 import {
   BRIEF_TABS,
   DEFAULT_NAVIDROME_URL,
@@ -100,6 +105,7 @@ export default function UnifiedBriefStrip() {
   const musicAbortRef = useRef<AbortController | null>(null);
   const musicSeqRef = useRef(0);
   const musicBusyRef = useRef(false);
+  const weatherSeqRef = useRef(0);
 
   const [activeTab, setActiveTab] = useState<BriefingTab>(() => localSlotKind());
   const activeTabRef = useRef<BriefingTab>(activeTab);
@@ -112,6 +118,8 @@ export default function UnifiedBriefStrip() {
   const [expanded, setExpanded] = useState(false);
 
   const [weather, setWeather] = useState<WeatherData | null>(null);
+  const [weatherError, setWeatherError] = useState(false);
+  const [weatherRefreshing, setWeatherRefreshing] = useState(false);
 
   const [musicRes, setMusicRes] = useState<MusicApiResponse | null>(null);
   const [musicError, setMusicError] = useState<string | null>(null);
@@ -257,29 +265,38 @@ export default function UnifiedBriefStrip() {
     };
   }, [clearAllPrivateState]);
 
+  const loadWeather = useCallback(async (force = false) => {
+    const seq = ++weatherSeqRef.current;
+    if (force) setWeatherRefreshing(true);
+    try {
+      const data = await fetchWeatherCached(force ? { force: true } : undefined);
+      if (!mountedRef.current || seq !== weatherSeqRef.current) return;
+      setWeather(data);
+      setWeatherError(false);
+    } catch {
+      if (!mountedRef.current || seq !== weatherSeqRef.current) return;
+      setWeatherError(true);
+    } finally {
+      if (mountedRef.current && seq === weatherSeqRef.current) {
+        setWeatherRefreshing(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     if (!authenticated) {
       clearAllPrivateState();
       return;
     }
 
-    let cancelled = false;
     void loadBriefing("auto");
     void loadMusic();
-    fetchWeatherCached()
-      .then((data) => {
-        if (!cancelled) setWeather(data);
-      })
-      .catch(() => {});
+    void loadWeather(false);
 
     const onRefresh = () => {
       void loadBriefing(activeTabRef.current);
       void loadMusic();
-      fetchWeatherCached()
-        .then((data) => {
-          if (!cancelled) setWeather(data);
-        })
-        .catch(() => {});
+      void loadWeather(false);
     };
     const onRefreshMusic = () => {
       void loadMusic();
@@ -299,7 +316,7 @@ export default function UnifiedBriefStrip() {
     window.addEventListener("openLatestBriefing", onOpenBrief);
     window.addEventListener("openAirplayPicker", onOpenAirplay);
     return () => {
-      cancelled = true;
+      weatherSeqRef.current++;
       briefAbortRef.current?.abort();
       musicAbortRef.current?.abort();
       window.removeEventListener("refreshData", onRefresh);
@@ -307,7 +324,7 @@ export default function UnifiedBriefStrip() {
       window.removeEventListener("openLatestBriefing", onOpenBrief);
       window.removeEventListener("openAirplayPicker", onOpenAirplay);
     };
-  }, [authenticated, clearAllPrivateState, loadBriefing, loadMusic]);
+  }, [authenticated, clearAllPrivateState, loadBriefing, loadMusic, loadWeather]);
 
   useEffect(() => {
     if (!airplayOpen) return;
@@ -485,6 +502,7 @@ export default function UnifiedBriefStrip() {
   );
   const freshness = docMatchesActiveTab ? formatFreshness(doc?.created_at ?? briefRes?.fetchedAt) : "";
   const weatherInfo = weather ? interpretWeather(weather.code) : null;
+  const weatherLocation = weather ? formatWeatherLocation(weather) : "";
 
   return (
     <>
@@ -611,10 +629,30 @@ export default function UnifiedBriefStrip() {
               {weather ? (
                 <>
                   <span className="ub-temp">{weather.temp}°C</span>
-                  <span className="ub-weather-meta">
-                    {weather.city ? `${weather.city} · ` : ""}
+                  <span
+                    className="ub-weather-meta"
+                    title={
+                      weather.locationFallback
+                        ? "Approximate default location (IP lookup unavailable)"
+                        : undefined
+                    }
+                  >
+                    {weatherLocation ? `${weatherLocation} · ` : ""}
                     {weatherInfo?.label} · {weather.windspeed} km/h
+                    {weatherError ? " · Stale" : ""}
                   </span>
+                </>
+              ) : weatherError ? (
+                <>
+                  <span className="ub-muted">Weather unavailable</span>
+                  <button
+                    type="button"
+                    className="ub-retry-btn"
+                    disabled={weatherRefreshing}
+                    onClick={() => void loadWeather(true)}
+                  >
+                    {weatherRefreshing ? "Retrying…" : "Retry"}
+                  </button>
                 </>
               ) : (
                 <span className="ub-muted">Weather loading…</span>
