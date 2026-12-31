@@ -1,117 +1,129 @@
 "use client";
 
-import { useState, useEffect } from "react";
-
-interface CalEvent {
-  uid: string;
-  summary: string;
-  start: string;
-  end: string;
-  allDay: boolean;
-  location?: string;
-}
-
-interface Reminder {
-  uid?: string;
-  id?: string;
-  summary: string;
-  due?: string | null;
-  completed?: boolean;
-}
-
-interface Todo {
-  id: string;
-  text: string;
-  done: boolean;
-}
-
-function fmtDay(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const now = new Date();
-  const todayKey = now.toDateString();
-  const tmrw = new Date(now);
-  tmrw.setDate(tmrw.getDate() + 1);
-  if (d.toDateString() === todayKey) return "Today";
-  if (d.toDateString() === tmrw.toDateString()) return "Tmrw";
-  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric" });
-}
-
-function fmtClock(iso: string, allDay: boolean): string {
-  if (allDay) return "All day";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-}
-
-function isOverdue(iso?: string | null): boolean {
-  if (!iso) return false;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) && ms < Date.now();
-}
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useAuth } from "@/context/AuthContext";
+import { eventKey, type CalEvent } from "@/lib/calendar-widget";
+import {
+  fetchPanelJson,
+  filterOpenReminders,
+  filterOpenTodos,
+  formatDisplayEventWhen,
+  formatUpdatedAt,
+  isDisplayAbortError,
+  parseDisplayEvents,
+  type DisplayTodo,
+} from "@/lib/display-panels";
+import {
+  formatReminderDue,
+  isReminderOverdue,
+  reminderKey,
+  type Reminder,
+} from "@/lib/reminders-widget";
 
 export default function SchedulePanel() {
+  const { authenticated } = useAuth();
   const [events, setEvents] = useState<CalEvent[]>([]);
-  const [calState, setCalState] = useState<"ok" | "auth" | "err">("ok");
+  const [calState, setCalState] = useState<"loading" | "ok" | "auth" | "err">("auth");
   const [reminders, setReminders] = useState<Reminder[]>([]);
-  const [todos, setTodos] = useState<Todo[]>([]);
-  const [remState, setRemState] = useState<"ok" | "auth" | "err">("ok");
-  const [updated, setUpdated] = useState(() => new Date());
+  const [todos, setTodos] = useState<DisplayTodo[]>([]);
+  const [remState, setRemState] = useState<"loading" | "ok" | "auth" | "err">("auth");
+  const [todoErr, setTodoErr] = useState(false);
+  const [updated, setUpdated] = useState<Date | null>(null);
 
-  useEffect(() => {
-    const load = async () => {
-      const [cRes, rRes, tRes] = await Promise.allSettled([
-        fetch("/api/integrations/calendar", { cache: "no-store" }),
-        fetch("/api/integrations/reminders", { cache: "no-store" }),
-        fetch("/api/data/todos", { cache: "no-store" }),
-      ]);
+  const seqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
-      if (cRes.status === "fulfilled") {
-        if (cRes.value.status === 401 || cRes.value.status === 423) {
+  const load = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++seqRef.current;
+
+    if (!authenticated) {
+      setCalState("auth");
+      setEvents([]);
+      setRemState("auth");
+      setReminders([]);
+    } else {
+      setCalState((prev) => (prev === "auth" ? "loading" : prev));
+      setRemState((prev) => (prev === "auth" ? "loading" : prev));
+    }
+
+    const [cRes, rRes, tRes] = await Promise.allSettled([
+      authenticated
+        ? fetchPanelJson("/api/integrations/calendar", { signal: controller.signal })
+        : Promise.resolve(null),
+      authenticated
+        ? fetchPanelJson("/api/integrations/reminders", { signal: controller.signal })
+        : Promise.resolve(null),
+      fetchPanelJson("/api/data/todos", { signal: controller.signal }),
+    ]);
+
+    if (!mountedRef.current || seq !== seqRef.current || controller.signal.aborted) return;
+
+    if (authenticated) {
+      if (cRes.status === "fulfilled" && cRes.value) {
+        if (cRes.value.kind === "auth") {
           setCalState("auth");
           setEvents([]);
-        } else if (!cRes.value.ok) {
+        } else if (cRes.value.kind === "error") {
           setCalState("err");
         } else {
-          const data = await cRes.value.json().catch(() => null);
-          setEvents(Array.isArray(data?.events) ? data.events.slice(0, 8) : []);
+          setEvents(parseDisplayEvents(cRes.value.data, 8));
           setCalState("ok");
         }
-      } else {
+      } else if (cRes.status === "rejected" && !isDisplayAbortError(cRes.reason)) {
         setCalState("err");
       }
 
-      if (rRes.status === "fulfilled") {
-        if (rRes.value.status === 401 || rRes.value.status === 423) {
+      if (rRes.status === "fulfilled" && rRes.value) {
+        if (rRes.value.kind === "auth") {
           setRemState("auth");
           setReminders([]);
-        } else if (!rRes.value.ok) {
+        } else if (rRes.value.kind === "error") {
           setRemState("err");
         } else {
-          const data = await rRes.value.json().catch(() => null);
-          const list = Array.isArray(data?.reminders) ? (data.reminders as Reminder[]) : [];
-          setReminders(list.filter((r) => !r.completed).slice(0, 6));
+          setReminders(filterOpenReminders(rRes.value.data, 6));
           setRemState("ok");
         }
-      } else {
+      } else if (rRes.status === "rejected" && !isDisplayAbortError(rRes.reason)) {
         setRemState("err");
       }
+    }
 
-      if (tRes.status === "fulfilled" && tRes.value.ok) {
-        const data = await tRes.value.json().catch(() => null);
-        const list = Array.isArray(data) ? data : (data?.todos ?? []);
-        setTodos((list as Todo[]).filter((t) => !t.done).slice(0, 6));
+    if (tRes.status === "fulfilled") {
+      if (tRes.value.kind === "ok") {
+        setTodos(filterOpenTodos(tRes.value.data, 6));
+        setTodoErr(false);
+      } else {
+        setTodoErr(true);
       }
+    } else if (!isDisplayAbortError(tRes.reason)) {
+      setTodoErr(true);
+    }
 
-      setUpdated(new Date());
+    setUpdated(new Date());
+  }, [authenticated]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void load();
+    const id = setInterval(() => void load(), 5 * 60 * 1000);
+    const onRefresh = () => void load();
+    window.addEventListener("refreshData", onRefresh);
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      clearInterval(id);
+      window.removeEventListener("refreshData", onRefresh);
     };
+  }, [load]);
 
-    load();
-    const id = setInterval(load, 5 * 60 * 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  const updStr = updated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const updStr = formatUpdatedAt(updated);
+  const now = new Date();
+  const hasItems = reminders.length > 0 || todos.length > 0;
+  const remStale = remState === "err" && reminders.length > 0;
 
   return (
     <>
@@ -123,56 +135,87 @@ export default function SchedulePanel() {
       <div className="eink-split">
         <section className="eink-col">
           <div className="eink-section-head">
-            <span>Agenda</span>
+            <span>
+              Agenda
+              {calState === "err" && events.length > 0 ? <span className="eink-stale-note"> · Stale</span> : null}
+            </span>
             {events.length > 0 && <span className="eink-section-count">{events.length}</span>}
           </div>
 
           {calState === "auth" ? (
             <div className="eink-state">Sign in at /access to load calendar.</div>
-          ) : calState === "err" ? (
-            <div className="eink-state">Calendar unavailable.</div>
+          ) : calState === "loading" && events.length === 0 ? (
+            <div className="eink-state">Loading calendar…</div>
+          ) : calState === "err" && events.length === 0 ? (
+            <div className="eink-state-row">
+              <span className="eink-state">Calendar unavailable.</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
           ) : events.length === 0 ? (
             <div className="eink-state">Clear schedule ahead.</div>
           ) : (
             <div className="eink-list">
-              {events.map((ev) => (
-                <div key={`${ev.uid}-${ev.start}`} className="eink-row">
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="eink-row-main">{ev.summary}</div>
-                    {ev.location && <div className="eink-row-sub">{ev.location}</div>}
+              {events.map((ev) => {
+                const when = formatDisplayEventWhen(ev, now);
+                return (
+                  <div key={eventKey(ev)} className="eink-row">
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="eink-row-main">{ev.summary}</div>
+                      {ev.location && <div className="eink-row-sub">{ev.location}</div>}
+                    </div>
+                    {when && <span className="eink-row-time">{when}</span>}
                   </div>
-                  <span className="eink-row-time">
-                    {fmtDay(ev.start)} · {fmtClock(ev.start, ev.allDay)}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
 
         <section className="eink-col">
           <div className="eink-section-head">
-            <span>Reminders &amp; Todos</span>
+            <span>
+              Reminders &amp; Todos
+              {remStale || (todoErr && todos.length > 0) ? (
+                <span className="eink-stale-note"> · Stale</span>
+              ) : null}
+            </span>
             <span className="eink-section-count">{reminders.length + todos.length}</span>
           </div>
 
-          {remState === "auth" && todos.length === 0 ? (
+          {remState === "auth" && !hasItems && !todoErr ? (
             <div className="eink-state">Sign in at /access to view reminders.</div>
-          ) : remState === "err" && todos.length === 0 ? (
-            <div className="eink-state">Reminders unavailable.</div>
-          ) : reminders.length === 0 && todos.length === 0 ? (
+          ) : remState === "loading" && !hasItems ? (
+            <div className="eink-state">Loading reminders…</div>
+          ) : remState === "err" && !hasItems ? (
+            <div className="eink-state-row">
+              <span className="eink-state">Reminders unavailable.</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
+          ) : todoErr && !hasItems ? (
+            <div className="eink-state-row">
+              <span className="eink-state">Todos unavailable.</span>
+              <button type="button" className="eink-retry-btn" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
+          ) : !hasItems ? (
             <div className="eink-state">All caught up.</div>
           ) : (
             <div className="eink-list">
-              {reminders.map((r, i) => {
-                const over = isOverdue(r.due);
+              {reminders.map((r) => {
+                const over = isReminderOverdue(r.due, now);
+                const dueLabel = formatReminderDue(r.due, now);
                 return (
-                  <div key={r.uid || r.id || `rem-${i}`} className="eink-row">
+                  <div key={reminderKey(r)} className="eink-row">
                     <span className="eink-row-main">□ {r.summary}</span>
                     {over ? (
                       <span className="eink-badge eink-badge--solid">Overdue</span>
-                    ) : r.due ? (
-                      <span className="eink-row-time">{fmtDay(r.due)}</span>
+                    ) : dueLabel ? (
+                      <span className="eink-row-time">{dueLabel}</span>
                     ) : null}
                   </div>
                 );

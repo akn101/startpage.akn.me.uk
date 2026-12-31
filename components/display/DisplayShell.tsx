@@ -64,6 +64,7 @@ interface Props {
 
 export default function DisplayShell({ inline = false }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [current, setCurrent] = useState(0);
   const [paused, setPaused] = useState(false);
   const [visible, setVisible] = useState(!inline);
@@ -161,6 +162,30 @@ export default function DisplayShell({ inline = false }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [inline]);
 
+  const selectTabWithFocus = useCallback((idx: number) => {
+    setCurrent(idx);
+    tabRefs.current[idx]?.focus();
+  }, []);
+
+  const handleTabKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        selectTabWithFocus((idx + 1) % PANELS.length);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        selectTabWithFocus((idx - 1 + PANELS.length) % PANELS.length);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        selectTabWithFocus(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        selectTabWithFocus(PANELS.length - 1);
+      }
+    },
+    [selectTabWithFocus]
+  );
+
   return (
     <div
       ref={rootRef}
@@ -171,6 +196,10 @@ export default function DisplayShell({ inline = false }: Props) {
         {PANELS.map((p, i) => (
           <div
             key={p.id}
+            id={`eink-panel-${p.id}`}
+            role="tabpanel"
+            aria-labelledby={`eink-tab-${p.id}`}
+            hidden={i !== current}
             className="display-panel-slot"
             style={{ display: i === current ? "flex" : "none" }}
           >
@@ -184,11 +213,18 @@ export default function DisplayShell({ inline = false }: Props) {
           {PANELS.map((p, i) => (
             <button
               key={p.id}
+              ref={(el) => {
+                tabRefs.current[i] = el;
+              }}
+              id={`eink-tab-${p.id}`}
               type="button"
               role="tab"
               aria-selected={i === current}
+              aria-controls={`eink-panel-${p.id}`}
+              tabIndex={i === current ? 0 : -1}
               className={`eink-tab${i === current ? " eink-tab--active" : ""}`}
               onClick={() => setCurrent(i)}
+              onKeyDown={(e) => handleTabKeyDown(e, i)}
             >
               {i + 1} {p.label}
             </button>
