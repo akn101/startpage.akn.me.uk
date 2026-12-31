@@ -1,9 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { getGeo } from "@/lib/geo";
-
-interface WeatherData { temp: number; windspeed: number; code: number; city?: string }
+import {
+  fetchWeatherCached,
+  formatWeatherLocation,
+  interpretWeather,
+  type WeatherData,
+} from "@/lib/weather";
 interface CalEvent { uid: string; summary: string; start: string; end: string; allDay: boolean }
 interface Alarm { id: string; time: string; label: string; enabled: boolean }
 interface MacMusicState {
@@ -18,19 +21,6 @@ interface MusicApiFallback {
   };
 }
 
-function weatherLabel(code: number): string {
-  if (code === 0) return "Clear";
-  if (code <= 2) return "Partly cloudy";
-  if (code === 3) return "Overcast";
-  if (code <= 49) return "Fog";
-  if (code <= 57) return "Drizzle";
-  if (code <= 67) return "Rain";
-  if (code <= 77) return "Snow";
-  if (code <= 82) return "Showers";
-  if (code <= 99) return "Storm";
-  return "Unknown";
-}
-
 function fmtTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
@@ -40,6 +30,7 @@ function fmtTime(iso: string): string {
 export default function GlancePanel({ showSeconds = false }: { showSeconds?: boolean }) {
   const [now, setNow] = useState(() => new Date());
   const [weather, setWeather] = useState<WeatherData | null>(null);
+  const [weatherState, setWeatherState] = useState<"loading" | "ok" | "err">("loading");
   const [nextEvent, setNextEvent] = useState<CalEvent | null>(null);
   const [calState, setCalState] = useState<"ok" | "auth" | "err">("ok");
   const [nextAlarm, setNextAlarm] = useState<Alarm | null>(null);
@@ -66,30 +57,23 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
   }, [showSeconds]);
 
   useEffect(() => {
-    const load = async () => {
-      const weatherTask = (async () => {
-        const geo = await getGeo();
-        const res = await fetch(
-          `https://api.open-meteo.com/v1/forecast?latitude=${geo.latitude}&longitude=${geo.longitude}&current=temperature_2m,weathercode,windspeed_10m&temperature_unit=celsius`
-        );
-        if (!res.ok) throw new Error("weather");
-        const d = await res.json();
-        return {
-          temp: Math.round(d.current.temperature_2m),
-          windspeed: Math.round(d.current.windspeed_10m),
-          code: d.current.weathercode,
-          city: geo.city,
-        } as WeatherData;
-      })();
+    let cancelled = false;
 
+    const load = async () => {
       const [w, cal, alarms, music] = await Promise.allSettled([
-        weatherTask,
+        fetchWeatherCached(),
         fetch("/api/integrations/calendar", { cache: "no-store" }),
         fetch("/api/data/alarms", { cache: "no-store" }),
         fetch("/api/music/mac", { cache: "no-store" }),
       ]);
+      if (cancelled) return;
 
-      if (w.status === "fulfilled") setWeather(w.value);
+      if (w.status === "fulfilled") {
+        setWeather(w.value);
+        setWeatherState("ok");
+      } else {
+        setWeatherState("err");
+      }
 
       if (cal.status === "fulfilled") {
         if (cal.value.status === 401 || cal.value.status === 423) {
@@ -99,6 +83,7 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
           setCalState("err");
         } else {
           const raw = await cal.value.json().catch(() => null);
+          if (cancelled) return;
           const events: CalEvent[] = Array.isArray(raw) ? raw : (raw?.events ?? []);
           setCalState("ok");
           const nowMs = Date.now();
@@ -114,6 +99,7 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
 
       if (alarms.status === "fulfilled" && alarms.value.ok) {
         const raw = await alarms.value.json().catch(() => null);
+        if (cancelled) return;
         const list: Alarm[] = Array.isArray(raw) ? raw : (raw?.alarms ?? []);
         const enabled = list.filter((a) => a.enabled).sort((a, b) => a.time.localeCompare(b.time));
         setNextAlarm(enabled[0] ?? null);
@@ -122,6 +108,7 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
       let playingLabel: string | null = null;
       if (music.status === "fulfilled" && music.value.ok) {
         const m = (await music.value.json().catch(() => null)) as MacMusicState | null;
+        if (cancelled) return;
         const title = m?.track?.title ?? m?.title;
         const artist = m?.track?.artist ?? m?.artist;
         if (m?.playing && title) {
@@ -134,6 +121,7 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
           const fallbackRes = await fetch("/api/integrations/music", { cache: "no-store" });
           if (fallbackRes.ok) {
             const fm = (await fallbackRes.json().catch(() => null)) as MusicApiFallback | null;
+            if (cancelled) return;
             const np = fm?.subsonic?.nowPlaying?.[0];
             if (np?.title) {
               playingLabel = np.artist ? `${np.title} — ${np.artist}` : np.title;
@@ -144,14 +132,20 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
         }
       }
 
+      if (cancelled) return;
       setNowPlaying(playingLabel);
 
       setUpdated(new Date());
     };
 
-    load();
-    const id = setInterval(load, 5 * 60 * 1000);
-    return () => clearInterval(id);
+    void load();
+    const id = setInterval(() => {
+      void load();
+    }, 5 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
   }, []);
 
   const timeStr = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -184,13 +178,19 @@ export default function GlancePanel({ showSeconds = false }: { showSeconds?: boo
           <div className="eink-cell-label">Weather</div>
           {weather ? (
             <>
-              <div className="eink-big-val">{weather.temp}°C · {weatherLabel(weather.code)}</div>
+              <div className="eink-big-val">
+                {weather.temp}°C · {interpretWeather(weather.code).label}
+              </div>
               <div className="eink-sub-val">
-                {weather.city ? `${weather.city} · ` : ""}Wind {weather.windspeed} km/h
+                {formatWeatherLocation(weather) ? `${formatWeatherLocation(weather)} · ` : ""}
+                Wind {weather.windspeed} km/h
+                {weatherState === "err" ? " · Stale" : ""}
               </div>
             </>
           ) : (
-            <div className="eink-state">Weather unavailable</div>
+            <div className="eink-state">
+              {weatherState === "loading" ? "Loading weather…" : "Weather unavailable"}
+            </div>
           )}
         </div>
 
