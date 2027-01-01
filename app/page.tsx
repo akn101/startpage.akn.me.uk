@@ -7,6 +7,18 @@ import NotificationToast from "@/components/NotificationToast";
 import { TimeTrackerProvider } from "@/context/TimeTrackerContext";
 import { useAuth } from "@/context/AuthContext";
 import { modules } from "@/lib/config";
+import {
+  DEFAULT_BG_BRIGHTNESS,
+  extractVersionId,
+  parseBgBrightness,
+  parseDimLevel,
+  parseDisplayIdleMs,
+  safeReadStorage,
+  safeWriteStorage,
+  shouldOpenPaletteOnKey,
+  shouldReloadForVersion,
+  type DimLevel,
+} from "@/lib/startpage-shell";
 
 const Screensaver    = dynamic(() => import("@/components/Screensaver"),    { ssr: false });
 const Clock          = dynamic(() => import("@/components/Clock"),          { ssr: false });
@@ -35,15 +47,13 @@ const RemindersWidget    = dynamic(() => import("@/components/RemindersWidget"),
 const MomentumPeopleCard = dynamic(() => import("@/components/MomentumPeopleCard"),   { ssr: false });
 const UnifiedBriefStrip  = dynamic(() => import("@/components/UnifiedBriefStrip"),    { ssr: false });
 
-type DimLevel = 0 | 25 | 50 | 75 | 90;
-
 function useDim() {
   const [autoDim, setAutoDim] = useState(false);
   const [manualDim, setManualDim] = useState<DimLevel | null>(null);
 
   useEffect(() => {
-    const saved = localStorage.getItem("sp_dim");
-    if (saved !== null) setManualDim(Number(saved) as DimLevel);
+    const saved = parseDimLevel(safeReadStorage("sp_dim"));
+    if (saved !== null) setManualDim(saved);
   }, []);
 
   useEffect(() => {
@@ -55,9 +65,10 @@ function useDim() {
 
   useEffect(() => {
     const handler = (e: Event) => {
-      const level = (e as CustomEvent<DimLevel>).detail;
+      const level = parseDimLevel((e as CustomEvent<unknown>).detail);
+      if (level === null) return;
       setManualDim(level);
-      localStorage.setItem("sp_dim", String(level));
+      safeWriteStorage("sp_dim", String(level));
     };
     window.addEventListener("setDim", handler);
     return () => window.removeEventListener("setDim", handler);
@@ -72,20 +83,23 @@ export default function Page() {
   const { autoDim, manualDim } = useDim();
   const [pendingTodo, setPendingTodo] = useState<string | null>(null);
   const [showDisplay, setShowDisplay] = useState(false);
+  const showDisplayRef = useRef(false);
+  showDisplayRef.current = showDisplay;
+  const todoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showMini, setShowMini] = useState(false);
 
   // Background brightness — persisted to localStorage
-  const [bgBrightness, setBgBrightness] = useState(100);
+  const [bgBrightness, setBgBrightness] = useState(DEFAULT_BG_BRIGHTNESS);
   useEffect(() => {
-    const saved = localStorage.getItem("sp_bg_brightness");
-    if (saved) setBgBrightness(Number(saved));
+    const saved = safeReadStorage("sp_bg_brightness");
+    if (saved !== null) setBgBrightness(parseBgBrightness(saved));
   }, []);
   useEffect(() => {
     const handler = (e: Event) => {
-      const val = (e as CustomEvent<number>).detail;
+      const val = parseBgBrightness((e as CustomEvent<unknown>).detail);
       setBgBrightness(val);
-      localStorage.setItem("sp_bg_brightness", String(val));
+      safeWriteStorage("sp_bg_brightness", String(val));
     };
     window.addEventListener("setBgBrightness", handler);
     return () => window.removeEventListener("setBgBrightness", handler);
@@ -94,14 +108,14 @@ export default function Page() {
   // Camera enabled state — persisted to localStorage
   const [cameraEnabled, setCameraEnabled] = useState(true);
   useEffect(() => {
-    const saved = localStorage.getItem("sp_camera");
+    const saved = safeReadStorage("sp_camera");
     if (saved === "off") setCameraEnabled(false);
   }, []);
 
   const handleCameraToggle = useCallback(() => {
     setCameraEnabled((prev) => {
       const next = !prev;
-      localStorage.setItem("sp_camera", next ? "on" : "off");
+      safeWriteStorage("sp_camera", next ? "on" : "off");
       return next;
     });
   }, []);
@@ -129,8 +143,7 @@ export default function Page() {
 
   // Show display mode after idle — DISABLED at night (6pm-9am)
   useEffect(() => {
-    const raw = typeof window !== "undefined" ? localStorage.getItem("sp_display_idle") : null;
-    const DISPLAY_IDLE_MS = raw ? Number(raw) * 60_000 : 10 * 60 * 1000;
+    const DISPLAY_IDLE_MS = parseDisplayIdleMs(safeReadStorage("sp_display_idle"));
     const id = setInterval(() => {
       const hour = new Date().getHours();
       const isNightTime = hour >= 18 || hour < 9; // 6pm to 9am
@@ -143,22 +156,54 @@ export default function Page() {
   // Auto-refresh data every 30 min + reload on new deployment after 10 min idle
   useEffect(() => {
     let deploymentId: string | null = null;
+    let disposed = false;
     const IDLE_MS = 10 * 60 * 1000;
+    const mountAbort = new AbortController();
 
-    fetch("/api/version").then((r) => r.json()).then((d) => { deploymentId = d.id; });
+    const fetchVersionId = async (): Promise<string | null> => {
+      const controller = new AbortController();
+      const onParentAbort = () => controller.abort();
+      mountAbort.signal.addEventListener("abort", onParentAbort, { once: true });
+      const timeout = setTimeout(() => controller.abort(), 6000);
+      try {
+        const res = await fetch("/api/version", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return null;
+        const data: unknown = await res.json();
+        return extractVersionId(data);
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timeout);
+        mountAbort.signal.removeEventListener("abort", onParentAbort);
+      }
+    };
+
+    void fetchVersionId().then((id) => {
+      if (!disposed && id) deploymentId = id;
+    });
 
     const id = setInterval(async () => {
       window.dispatchEvent(new CustomEvent("refreshData"));
-      try {
-        const { id: latestId } = await fetch("/api/version").then((r) => r.json());
-        const idle = Date.now() - lastActivityRef.current > IDLE_MS;
-        if (deploymentId && latestId !== deploymentId && idle) {
-          window.location.reload();
-        }
-      } catch { /* ignore */ }
+      const latestId = await fetchVersionId();
+      if (disposed || !latestId) return;
+      if (!deploymentId) {
+        deploymentId = latestId;
+        return;
+      }
+      const idleMs = Date.now() - lastActivityRef.current;
+      if (shouldReloadForVersion(deploymentId, latestId, idleMs, IDLE_MS)) {
+        window.location.reload();
+      }
     }, 30 * 60 * 1000);
 
-    return () => clearInterval(id);
+    return () => {
+      disposed = true;
+      mountAbort.abort();
+      clearInterval(id);
+    };
   }, []);
 
   // Idle scroll-home: after 1 min of no activity, snap back to section 1
@@ -172,18 +217,30 @@ export default function Page() {
     return () => clearInterval(id);
   }, []);
 
-  // Global keydown: any printable character opens cmd+k prefilled with that char
+  // Global keydown: printable characters open cmd+k prefilled, without hijacking controls/overlays
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const tag     = (document.activeElement as HTMLElement)?.tagName ?? "";
-      const inInput = ["INPUT", "TEXTAREA"].includes(tag);
-      if (inInput || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.length === 1) {
-        e.preventDefault();
-        window.dispatchEvent(
-          new CustomEvent("openCommandPalette", { detail: { prefill: e.key } })
-        );
-      }
+      const activeEl = document.activeElement as HTMLElement | null;
+      const overlayOpen =
+        showDisplayRef.current || Boolean(document.querySelector('[cmdk-dialog], [role="dialog"]'));
+      const allowed = shouldOpenPaletteOnKey({
+        key: e.key,
+        metaKey: e.metaKey,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        defaultPrevented: e.defaultPrevented,
+        isComposing: e.isComposing,
+        keyCode: e.keyCode,
+        tagName: activeEl?.tagName ?? null,
+        role: activeEl?.getAttribute("role") ?? null,
+        isContentEditable: Boolean(activeEl?.isContentEditable),
+        overlayOpen,
+      });
+      if (!allowed) return;
+      e.preventDefault();
+      window.dispatchEvent(
+        new CustomEvent("openCommandPalette", { detail: { prefill: e.key } })
+      );
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
@@ -219,9 +276,19 @@ export default function Page() {
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (todoTimerRef.current !== null) clearTimeout(todoTimerRef.current);
+    };
+  }, []);
+
   const handleAddTodo = useCallback((text: string) => {
     setPendingTodo(text);
-    setTimeout(() => setPendingTodo(null), 100);
+    if (todoTimerRef.current !== null) clearTimeout(todoTimerRef.current);
+    todoTimerRef.current = setTimeout(() => {
+      todoTimerRef.current = null;
+      setPendingTodo(null);
+    }, 100);
   }, []);
 
   const dimOverlayClass = [
@@ -237,7 +304,7 @@ export default function Page() {
       <main>
         {/* ── Always-on animated background (fixed) ── */}
         <div className={screensaverClass} style={bgBrightness !== 100 ? { filter: `brightness(${bgBrightness}%)` } : undefined}>
-          <Screensaver />
+          <Screensaver paused={showDisplay} />
         </div>
 
         {/* ── Dim overlay ── */}

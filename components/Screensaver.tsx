@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { computeBubbleCount, nextBubbleScale } from "@/lib/startpage-shell";
 
 interface Bubble {
   x: number;
@@ -16,11 +17,18 @@ interface Bubble {
 
 const BG = "#0A0A09";
 
+function clampCoord(value: number, r: number, max: number): number {
+  if (max < r * 2) return max / 2;
+  return Math.max(r, Math.min(max - r, value));
+}
+
 function makeBubble(w: number, h: number): Bubble {
   const r = 30 + Math.random() * 70;
+  const spanX = Math.max(0, w - r * 2);
+  const spanY = Math.max(0, h - r * 2);
   return {
-    x: r + Math.random() * (w - r * 2),
-    y: r + Math.random() * (h - r * 2),
+    x: spanX > 0 ? r + Math.random() * spanX : w / 2,
+    y: spanY > 0 ? r + Math.random() * spanY : h / 2,
     vx: (Math.random() - 0.5) * 0.5,
     vy: (Math.random() - 0.5) * 0.5,
     r,
@@ -29,10 +37,6 @@ function makeBubble(w: number, h: number): Bubble {
     wobbleOffset: Math.random() * Math.PI * 2,
     wobbleSpeed: 0.01 + Math.random() * 0.02,
   };
-}
-
-function bubbleCount(w: number, h: number) {
-  return Math.max(8, Math.floor((w * h) / 40000));
 }
 
 function drawBubble(ctx: CanvasRenderingContext2D, b: Bubble, t: number) {
@@ -92,11 +96,18 @@ function drawBubble(ctx: CanvasRenderingContext2D, b: Bubble, t: number) {
   ctx.stroke();
 }
 
-export default function Screensaver() {
+interface ScreensaverProps {
+  paused?: boolean;
+}
+
+export default function Screensaver({ paused = false }: ScreensaverProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef<number>(0);
   const bubblesRef = useRef<Bubble[]>([]);
   const tRef = useRef(0);
+  const pausedRef = useRef(paused);
+  const syncLoopRef = useRef<() => void>(() => {});
+  pausedRef.current = paused;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -104,54 +115,111 @@ export default function Screensaver() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const resize = () => {
-      const prevW = canvas.width || window.innerWidth;
-      const prevH = canvas.height || window.innerHeight;
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-      const scaleX = canvas.width / prevW;
-      const scaleY = canvas.height / prevH;
-      bubblesRef.current.forEach((b) => { b.x *= scaleX; b.y *= scaleY; });
-      const target = bubbleCount(canvas.width, canvas.height);
-      while (bubblesRef.current.length < target)
-        bubblesRef.current.push(makeBubble(canvas.width, canvas.height));
-    };
-    resize();
-    window.addEventListener("resize", resize);
+    const motionQuery =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
 
-    const draw = () => {
+    const renderFrame = (advance: boolean) => {
       const { width: w, height: h } = canvas;
-      tRef.current += 1;
+      if (w <= 0 || h <= 0) return;
+      if (advance) tRef.current += 1;
       const t = tRef.current;
 
       ctx.fillStyle = BG;
       ctx.fillRect(0, 0, w, h);
 
       for (const b of bubblesRef.current) {
-        b.x += b.vx;
-        b.y += b.vy;
-        if (b.x - b.r < 0 || b.x + b.r > w) b.vx *= -1;
-        if (b.y - b.r < 0 || b.y + b.r > h) b.vy *= -1;
-        b.x = Math.max(b.r, Math.min(w - b.r, b.x));
-        b.y = Math.max(b.r, Math.min(h - b.r, b.y));
+        if (advance) {
+          b.x += b.vx;
+          b.y += b.vy;
+          if (b.x - b.r < 0 || b.x + b.r > w) b.vx *= -1;
+          if (b.y - b.r < 0 || b.y + b.r > h) b.vy *= -1;
+        }
+        b.x = clampCoord(b.x, b.r, w);
+        b.y = clampCoord(b.y, b.r, h);
         drawBubble(ctx, b, t);
       }
+    };
 
+    const stopLoop = () => {
+      if (frameRef.current !== 0) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = 0;
+      }
+    };
+
+    const canAnimate = () =>
+      !pausedRef.current && !document.hidden && !(motionQuery?.matches ?? false);
+
+    const draw = () => {
+      frameRef.current = 0;
+      if (!canAnimate()) return;
+      renderFrame(true);
       frameRef.current = requestAnimationFrame(draw);
     };
 
-    frameRef.current = requestAnimationFrame(draw);
+    const syncLoop = () => {
+      if (canAnimate()) {
+        if (frameRef.current === 0) frameRef.current = requestAnimationFrame(draw);
+      } else {
+        stopLoop();
+      }
+    };
+    syncLoopRef.current = syncLoop;
+
+    const resize = () => {
+      const prevW = canvas.width;
+      const prevH = canvas.height;
+      const nextW = Math.max(0, window.innerWidth);
+      const nextH = Math.max(0, window.innerHeight);
+      canvas.width = nextW;
+      canvas.height = nextH;
+
+      const scaleX = nextBubbleScale(prevW, nextW);
+      const scaleY = nextBubbleScale(prevH, nextH);
+      bubblesRef.current.forEach((b) => {
+        b.x = clampCoord(b.x * scaleX, b.r, nextW);
+        b.y = clampCoord(b.y * scaleY, b.r, nextH);
+      });
+
+      const target = computeBubbleCount(nextW, nextH);
+      if (bubblesRef.current.length > target) {
+        bubblesRef.current.length = target;
+      }
+      while (bubblesRef.current.length < target) {
+        bubblesRef.current.push(makeBubble(nextW, nextH));
+      }
+
+      renderFrame(false);
+    };
+
+    resize();
+    syncLoop();
+
+    window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", syncLoop);
+    motionQuery?.addEventListener?.("change", syncLoop);
+
     return () => {
-      cancelAnimationFrame(frameRef.current);
+      stopLoop();
+      syncLoopRef.current = () => {};
       window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", syncLoop);
+      motionQuery?.removeEventListener?.("change", syncLoop);
     };
   }, []);
+
+  useEffect(() => {
+    syncLoopRef.current();
+  }, [paused]);
 
   return (
     <canvas
       ref={canvasRef}
+      aria-hidden="true"
       className="fixed top-0 left-0 w-full h-full"
-      style={{ display: "block", zIndex: 0 }}
+      style={{ display: "block", zIndex: 0, pointerEvents: "none" }}
     />
   );
 }
