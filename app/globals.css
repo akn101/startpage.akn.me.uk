@@ -2269,6 +2269,14 @@ html, body, main {
   transition: background 0.15s, border-color 0.15s;
 }
 .project-retry-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.28); }
+.project-retry-btn:focus-visible {
+  outline: 2px solid rgba(255, 91, 18, 0.72);
+  outline-offset: 2px;
+}
+.project-retry-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .project-card-unmatched {
   background: rgba(255,255,255,0.02);
 }
@@ -2841,6 +2849,10 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
   transition: all 0.15s;
 }
 .mp-tab:hover { color: rgba(255,255,255,0.82); }
+.mp-tab:focus-visible {
+  outline: 2px solid rgba(255, 91, 18, 0.72);
+  outline-offset: 2px;
+}
 .mp-tab.active {
   background: rgba(255, 91, 18,0.18);
   border-color: rgba(255, 91, 18,0.42);
@@ -2912,6 +2924,11 @@ a.status-admin-meta:hover { color: rgba(0,0,0,0.6); text-decoration: underline; 
   font-size: 0.58rem;
   color: rgba(251,191,36,0.72);
   padding-top: 0.2rem;
+}
+.people-body .project-status-row .people-subtle-warn,
+.people-body .project-status-row .feed-error {
+  padding-top: 0;
+  min-width: 0;
 }
 
 /* ─── People panel ───────────────────────────────────────── */
