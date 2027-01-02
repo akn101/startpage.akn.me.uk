@@ -249,12 +249,13 @@ export default function RemindersWidget() {
             ref={inputRef}
             className="todo-add-input"
             placeholder="New reminder…"
+            maxLength={500}
             disabled={saving}
             value={newSummary}
             onChange={(e) => setNewSummary(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void addReminder();
-              if (e.key === "Escape") setAdding(false);
+              if (e.key === "Escape" && !saving) setAdding(false);
             }}
           />
           <div className="reminder-composer-meta">
@@ -293,12 +294,18 @@ export default function RemindersWidget() {
       )}
 
       <div className="feed-scroll reminders-list">
-        {errorMsg && <div className="feed-error">{errorMsg}</div>}
+        {(errorMsg || (!loading && status === "error")) && (
+          <div className="project-status-row" role="status">
+            <div className="feed-error">{errorMsg ?? "Couldn't load reminders"}</div>
+            <button type="button" className="project-retry-btn" onClick={() => void load()}>
+              Retry
+            </button>
+          </div>
+        )}
         {loading && <div className="feed-empty">Loading…</div>}
         {!loading && status === "unconfigured" && (
           <div className="feed-empty">Set CALDAV_URL, CALDAV_USERNAME and CALDAV_PASSWORD in Vercel</div>
         )}
-        {!loading && status === "error" && !errorMsg && <div className="feed-error">Couldn&apos;t load reminders</div>}
         {!loading && status === "ok" && reminders.length === 0 && !adding && (
           <div className="feed-empty">No open reminders</div>
         )}

@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe("401 enforcement on new private routes", () => {
-  it("/api/integrations/reminders requires owner auth (GET/POST/PATCH)", async () => {
+  it("/api/integrations/reminders requires owner auth (GET/POST/PATCH) and validates payloads", async () => {
     const { GET, POST, PATCH } = await load("@/app/api/integrations/reminders/route");
     expect((await GET(new Request("http://t/api/integrations/reminders"))).status).toBe(401);
     expect(
@@ -35,6 +35,32 @@ describe("401 enforcement on new private routes", () => {
     expect(
       (await PATCH(new Request("http://t/api/integrations/reminders", { method: "PATCH", body: JSON.stringify({ href: "/a", completed: true }) }))).status
     ).toBe(401);
+
+    mockAuthed = true;
+    for (const payload of [
+      null,
+      { summary: "x".repeat(501) },
+      { summary: "ok", due: "2027-02-31" },
+      { summary: "ok", priority: 1.5 },
+      { summary: "ok", notes: "n".repeat(4001) },
+    ]) {
+      const bad = await POST(
+        new Request("http://t/api/integrations/reminders", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        })
+      );
+      expect(bad.status).toBe(400);
+      expect(bad.headers.get("cache-control")).toBe("no-store, private");
+    }
+    const badPatch = await PATCH(
+      new Request("http://t/api/integrations/reminders", {
+        method: "PATCH",
+        body: "null",
+      })
+    );
+    expect(badPatch.status).toBe(400);
+    expect(badPatch.headers.get("cache-control")).toBe("no-store, private");
   });
 
   it("/api/integrations/people requires owner auth (GET)", async () => {

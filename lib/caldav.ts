@@ -721,31 +721,239 @@ export interface ReminderOpResult {
   error?: string;
 }
 
-function parseDueValue(raw: string): string | null {
+export const MAX_REMINDER_SUMMARY_LEN = 500;
+export const MAX_REMINDER_NOTES_LEN = 4000;
+
+function isValidCalendarDate(
+  year: number,
+  month: number,
+  day: number,
+  hour = 0,
+  minute = 0,
+  second = 0
+): boolean {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
+  ) {
+    return false;
+  }
+  const d = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  return (
+    d.getUTCFullYear() === year &&
+    d.getUTCMonth() === month - 1 &&
+    d.getUTCDate() === day &&
+    d.getUTCHours() === hour &&
+    d.getUTCMinutes() === minute &&
+    d.getUTCSeconds() === second
+  );
+}
+
+/** Validate and normalize a user-supplied reminder due date/timestamp. */
+export function normalizeReminderDue(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (isoDate) {
+    const [, y, mo, d] = isoDate;
+    return isValidCalendarDate(Number(y), Number(mo), Number(d)) ? trimmed : null;
+  }
+
+  const compactDate = /^(\d{4})(\d{2})(\d{2})$/.exec(trimmed);
+  if (compactDate) {
+    const [, y, mo, d] = compactDate;
+    return isValidCalendarDate(Number(y), Number(mo), Number(d))
+      ? `${y}-${mo}-${d}`
+      : null;
+  }
+
+  const isoDt =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|([+-])(\d{2}):?(\d{2}))?$/i.exec(
+      trimmed
+    );
+  if (!isoDt) return null;
+  const year = Number(isoDt[1]);
+  const month = Number(isoDt[2]);
+  const day = Number(isoDt[3]);
+  const hour = Number(isoDt[4]);
+  const minute = Number(isoDt[5]);
+  const second = isoDt[6] !== undefined ? Number(isoDt[6]) : 0;
+  if (!isValidCalendarDate(year, month, day, hour, minute, second)) return null;
+  if (isoDt[8] !== undefined && (Number(isoDt[9]) > 23 || Number(isoDt[10]) > 59)) {
+    return null;
+  }
+  const normalized = isoDt[7] === undefined ? `${trimmed}Z` : trimmed;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+}
+
+export function validateCreateReminderInput(
+  raw: unknown
+): { ok: true; value: CreateReminderInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Invalid JSON" };
+  }
+  const body = raw as Record<string, unknown>;
+
+  if (typeof body.summary !== "string" || !body.summary.trim()) {
+    return { ok: false, error: "summary is required" };
+  }
+  if (body.summary.trim().length > MAX_REMINDER_SUMMARY_LEN) {
+    return {
+      ok: false,
+      error: `summary must be at most ${MAX_REMINDER_SUMMARY_LEN} chars`,
+    };
+  }
+  if (body.notes !== undefined && body.notes !== null && typeof body.notes !== "string") {
+    return { ok: false, error: "notes must be a string or null" };
+  }
+  if (typeof body.notes === "string" && body.notes.length > MAX_REMINDER_NOTES_LEN) {
+    return {
+      ok: false,
+      error: `notes must be at most ${MAX_REMINDER_NOTES_LEN} chars`,
+    };
+  }
+
+  let priority: number | null = null;
+  if (body.priority !== undefined && body.priority !== null) {
+    if (
+      typeof body.priority !== "number" ||
+      !Number.isInteger(body.priority) ||
+      body.priority < 0 ||
+      body.priority > 9
+    ) {
+      return { ok: false, error: "priority must be an integer between 0 and 9" };
+    }
+    priority = body.priority;
+  }
+
+  let due: string | null = null;
+  if (body.due !== undefined && body.due !== null) {
+    if (typeof body.due !== "string") {
+      return { ok: false, error: "due must be a string or null" };
+    }
+    if (body.due.trim()) {
+      due = normalizeReminderDue(body.due);
+      if (!due) {
+        return {
+          ok: false,
+          error: "due must be a valid date (YYYY-MM-DD) or ISO-8601 timestamp",
+        };
+      }
+    }
+  }
+
+  if (
+    body.calendarUrl !== undefined &&
+    body.calendarUrl !== null &&
+    typeof body.calendarUrl !== "string"
+  ) {
+    return { ok: false, error: "calendarUrl must be a string or null" };
+  }
+
+  return {
+    ok: true,
+    value: {
+      summary: body.summary,
+      due,
+      priority,
+      notes: typeof body.notes === "string" ? body.notes : null,
+      calendarUrl: typeof body.calendarUrl === "string" ? body.calendarUrl : null,
+    },
+  };
+}
+
+export function validateToggleReminderInput(
+  raw: unknown
+): { ok: true; value: ToggleReminderInput } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Invalid JSON" };
+  }
+  const body = raw as Record<string, unknown>;
+  if (
+    typeof body.href !== "string" ||
+    !body.href.trim() ||
+    typeof body.completed !== "boolean"
+  ) {
+    return { ok: false, error: "href (string) and completed (boolean) are required" };
+  }
+  if (body.etag !== undefined && body.etag !== null && typeof body.etag !== "string") {
+    return { ok: false, error: "etag must be a string or null" };
+  }
+  return {
+    ok: true,
+    value: {
+      href: body.href,
+      etag: typeof body.etag === "string" ? body.etag : null,
+      completed: body.completed,
+    },
+  };
+}
+
+function parseDueValue(raw: string, params = ""): string | null {
   const v = raw.trim();
   if (!v) return null;
-  if (/^\d{8}$/.test(v)) {
-    return `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}`;
+
+  const isDateValue = /(?:^|;)VALUE=DATE(?:;|$)/i.test(params);
+  if (isDateValue || /^\d{8}$/.test(v)) {
+    const m = /^(\d{4})(\d{2})(\d{2})$/.exec(v);
+    if (!m) return null;
+    const [, y, mo, d] = m;
+    return isValidCalendarDate(Number(y), Number(mo), Number(d)) ? `${y}-${mo}-${d}` : null;
   }
-  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/.exec(v);
+
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/i.exec(v);
   if (m) {
-    const [, y, mo, d, h, mi, s] = m;
+    const [, y, mo, d, h, mi, s, zFlag] = m;
+    if (
+      !isValidCalendarDate(
+        Number(y),
+        Number(mo),
+        Number(d),
+        Number(h),
+        Number(mi),
+        Number(s)
+      )
+    ) {
+      return null;
+    }
+    const tzid = zFlag ? null : extractTzid(params);
+    if (tzid) {
+      return zonedLocalToUtcIso(
+        Number(y),
+        Number(mo),
+        Number(d),
+        Number(h),
+        Number(mi),
+        Number(s),
+        tzid
+      );
+    }
     return new Date(`${y}-${mo}-${d}T${h}:${mi}:${s}Z`).toISOString();
   }
-  const parsed = new Date(v);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+
+  return normalizeReminderDue(v);
 }
 
 function formatDueLine(due: string): string | null {
-  const trimmed = due.trim();
-  if (!trimmed) return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    return `DUE;VALUE=DATE:${trimmed.replace(/-/g, "")}`;
+  const normalized = normalizeReminderDue(due);
+  if (!normalized) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+    return `DUE;VALUE=DATE:${normalized.replace(/-/g, "")}`;
   }
-  if (/^\d{8}$/.test(trimmed)) {
-    return `DUE;VALUE=DATE:${trimmed}`;
-  }
-  const d = new Date(trimmed);
+  const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return null;
   return `DUE:${formatIcalUtc(d)}`;
 }
@@ -763,6 +971,7 @@ function parseSingleVtodo(
   let due: string | null = null;
   let priority = 0;
   let completed = false;
+  let cancelled = false;
   let notes: string | null = null;
 
   for (const raw of lines) {
@@ -792,6 +1001,7 @@ function parseSingleVtodo(
     const { header, val } = split;
     const semi = header.indexOf(";");
     const key = (semi === -1 ? header : header.slice(0, semi)).toUpperCase();
+    const params = semi === -1 ? "" : header.slice(semi + 1);
 
     switch (key) {
       case "UID":
@@ -801,16 +1011,19 @@ function parseSingleVtodo(
         summary = unescapeIcalText(val).trim();
         break;
       case "DUE":
-        due = parseDueValue(val);
+        due = parseDueValue(val, params);
         break;
       case "PRIORITY": {
         const n = Number.parseInt(val.trim(), 10);
         priority = Number.isFinite(n) && n >= 0 && n <= 9 ? n : 0;
         break;
       }
-      case "STATUS":
-        if (val.trim().toUpperCase() === "COMPLETED") completed = true;
+      case "STATUS": {
+        const status = val.trim().toUpperCase();
+        if (status === "CANCELLED") cancelled = true;
+        else if (status === "COMPLETED") completed = true;
         break;
+      }
       case "COMPLETED":
         if (val.trim()) completed = true;
         break;
@@ -829,7 +1042,7 @@ function parseSingleVtodo(
     }
   }
 
-  if (!uid || !summary) return null;
+  if (cancelled || !uid || !summary) return null;
   return {
     uid,
     href: meta.href,
@@ -851,11 +1064,11 @@ export function parseVtodoMultistatus(xml: string, calendarUrl: string): CalRemi
 
   while ((rm = respRe.exec(xml)) !== null) {
     const block = rm[1];
-    const hrefMatch = /<[^>]*:?href[^>]*>([^<]+)<\/[^>]*:?href>/i.exec(block);
-    const dataMatch = /<[^>]*:?calendar-data[^>]*>([\s\S]*?)<\/[^>]*:?calendar-data>/i.exec(block);
+    const hrefMatch = /<(?:[\w-]+:)?href\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?href>/i.exec(block);
+    const dataMatch = /<(?:[\w-]+:)?calendar-data\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?calendar-data>/i.exec(block);
     if (!hrefMatch || !dataMatch) continue;
 
-    const etagMatch = /<[^>]*:?getetag[^>]*>([^<]+)<\/[^>]*:?getetag>/i.exec(block);
+    const etagMatch = /<(?:[\w-]+:)?getetag\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?getetag>/i.exec(block);
     const href = decodeXmlEntities(hrefMatch[1]).trim();
     const etag = etagMatch ? decodeXmlEntities(etagMatch[1]).trim() : null;
     const ics = decodeXmlEntities(dataMatch[1]);
@@ -974,9 +1187,9 @@ export function applyVtodoCompletion(ics: string, completed: boolean, now = new 
         continue;
       }
       if (depth === 0) {
-        const colon = line.indexOf(":");
-        if (colon !== -1) {
-          const header = line.slice(0, colon);
+        const split = splitIcalLine(line);
+        if (split) {
+          const { header } = split;
           const semi = header.indexOf(";");
           const key = (semi === -1 ? header : header.slice(0, semi)).toUpperCase();
           if (dropKeys.has(key)) continue;
@@ -988,6 +1201,32 @@ export function applyVtodoCompletion(ics: string, completed: boolean, now = new 
   }
 
   return out.join("\r\n") + (out[out.length - 1] === "" ? "" : "\r\n");
+}
+
+/** Parse a PROPFIND multistatus XML response for VTODO-capable calendar collections. */
+export function parseVtodoCalendars(xml: string): string[] {
+  const results: string[] = [];
+  const respRe = /<(?:[\w-]+:)?response\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?response>/gi;
+  let rm: RegExpExecArray | null;
+  while ((rm = respRe.exec(xml)) !== null) {
+    const block = rm[1];
+    const rt = block.match(/<(?:[\w-]+:)?resourcetype\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?resourcetype>/i)?.[1] ?? "";
+    if (!/<(?:[\w-]+:)?calendar(?:\s[^>]*)?\/?>/i.test(rt)) continue;
+
+    const hasAnyComp = /<(?:[\w-]+:)?comp\b[^>]*name\s*=\s*["'][^"']+["']/i.test(block);
+    const supportsVtodo = /<(?:[\w-]+:)?comp\b[^>]*name\s*=\s*["']VTODO["']/i.test(block);
+    if (hasAnyComp && !supportsVtodo) continue;
+
+    const hrefMatch = /<(?:[\w-]+:)?href\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?href>/i.exec(block);
+    if (!hrefMatch) continue;
+    const href = decodeXmlEntities(hrefMatch[1]).trim();
+    if (!href.endsWith("/")) continue;
+    const resolved = resolveCaldavHref(href);
+    if (!resolved) continue;
+    results.push(normalizeCollectionUrl(resolved));
+  }
+
+  return Array.from(new Set(results));
 }
 
 async function discoverVtodoCalendars(baseUrl: string): Promise<string[]> {
@@ -1013,29 +1252,7 @@ async function discoverVtodoCalendars(baseUrl: string): Promise<string[]> {
 
   if (!res.ok) return [];
   const xml = await res.text();
-  const results: string[] = [];
-
-  const respRe = /<[^>]*:?response\b[^>]*>([\s\S]*?)<\/[^>]*:?response>/gi;
-  let rm: RegExpExecArray | null;
-  while ((rm = respRe.exec(xml)) !== null) {
-    const block = rm[1];
-    const isCalendar = /<[^>]*:?calendar\b[^>]*\/?>/i.test(block);
-    if (!isCalendar) continue;
-
-    const hasCompSet = /supported-calendar-component-set/i.test(block);
-    const supportsVtodo = /<[^>]*:?comp[^>]*name\s*=\s*["']VTODO["']/i.test(block);
-    if (hasCompSet && !supportsVtodo) continue;
-
-    const hrefMatch = /<[^>]*:?href[^>]*>([^<]+)<\/[^>]*:?href>/i.exec(block);
-    if (!hrefMatch) continue;
-    const href = decodeXmlEntities(hrefMatch[1]).trim();
-    if (!href.endsWith("/")) continue;
-    const resolved = resolveCaldavHref(href);
-    if (!resolved) continue;
-    results.push(normalizeCollectionUrl(resolved));
-  }
-
-  return Array.from(new Set(results));
+  return parseVtodoCalendars(xml);
 }
 
 async function fetchCalendarTodos(calendarUrl: string): Promise<{ ok: boolean; reminders: CalReminder[] }> {
@@ -1075,14 +1292,32 @@ async function fetchCalendarTodos(calendarUrl: string): Promise<{ ok: boolean; r
   return { ok: true, reminders: parseVtodoMultistatus(xml, calendarUrl) };
 }
 
+function reminderDueTimestamp(due: string | null): number | null {
+  if (!due) return null;
+  const trimmed = due.trim();
+  if (!trimmed) return null;
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnly) {
+    const y = Number(dateOnly[1]);
+    const mo = Number(dateOnly[2]);
+    const d = Number(dateOnly[3]);
+    if (!isValidCalendarDate(y, mo, d)) return null;
+    // Match lib/reminders-widget.ts: date-only deadlines expire at end of day UTC.
+    return Date.UTC(y, mo - 1, d, 23, 59, 59, 999);
+  }
+  const ts = Date.parse(trimmed);
+  return Number.isFinite(ts) ? ts : null;
+}
+
 function sortReminders(items: CalReminder[]): CalReminder[] {
   return [...items].sort((a, b) => {
     if (a.completed !== b.completed) return a.completed ? 1 : -1;
-    if (a.due && b.due) {
-      const diff = new Date(a.due).getTime() - new Date(b.due).getTime();
-      if (diff !== 0) return diff;
-    } else if (a.due !== b.due) {
-      return a.due ? -1 : 1;
+    const ta = reminderDueTimestamp(a.due);
+    const tb = reminderDueTimestamp(b.due);
+    if (ta !== null && tb !== null) {
+      if (ta !== tb) return ta - tb;
+    } else if (ta !== tb) {
+      return ta !== null ? -1 : 1;
     }
     const pa = a.priority > 0 ? a.priority : 10;
     const pb = b.priority > 0 ? b.priority : 10;
@@ -1146,8 +1381,24 @@ export async function createReminder(input: CreateReminderInput): Promise<Remind
   }
 
   const summary = input.summary.trim();
-  if (!summary || summary.length > 500) {
-    return { ok: false, status: 400, error: "summary is required (1-500 chars)" };
+  if (!summary || summary.length > MAX_REMINDER_SUMMARY_LEN) {
+    return {
+      ok: false,
+      status: 400,
+      error: `summary is required (1-${MAX_REMINDER_SUMMARY_LEN} chars)`,
+    };
+  }
+
+  let normalizedDue: string | null = null;
+  if (input.due && input.due.trim()) {
+    normalizedDue = normalizeReminderDue(input.due);
+    if (!normalizedDue) {
+      return {
+        ok: false,
+        status: 400,
+        error: "due must be a valid date (YYYY-MM-DD) or ISO-8601 timestamp",
+      };
+    }
   }
 
   let targetCollection: string;
@@ -1177,7 +1428,7 @@ export async function createReminder(input: CreateReminderInput): Promise<Remind
   const body = serializeVtodo({
     uid,
     summary,
-    due: input.due ?? null,
+    due: normalizedDue,
     priority: input.priority ?? null,
     notes: input.notes ?? null,
   });

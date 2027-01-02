@@ -131,11 +131,15 @@ describe("reminders-widget helpers", () => {
       NO_STORE: { "Cache-Control": "no-store" },
       requireAuth: async () => null,
     }));
-    vi.doMock("@/lib/caldav", () => ({
-      fetchReminders: async () => ({ status: 200, body: { reminders: [], status: "ok" } }),
-      createReminder: async () => ({ ok: true, status: 201, reminder: mkReminder() }),
-      toggleReminder: async () => ({ ok: true, status: 200, reminder: mkReminder({ completed: true }) }),
-    }));
+    vi.doMock("@/lib/caldav", async () => {
+      const actual = await vi.importActual<typeof import("@/lib/caldav")>("@/lib/caldav");
+      return {
+        ...actual,
+        fetchReminders: async () => ({ status: 200, body: { reminders: [], status: "ok" } }),
+        createReminder: async () => ({ ok: true, status: 201, reminder: mkReminder() }),
+        toggleReminder: async () => ({ ok: true, status: 200, reminder: mkReminder({ completed: true }) }),
+      };
+    });
 
     const route = await import("@/app/api/integrations/reminders/route");
     const getRes = await route.GET(new Request("http://t/api/integrations/reminders"));
