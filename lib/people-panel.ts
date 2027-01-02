@@ -1,4 +1,38 @@
 export type PeopleSourceStatus = "ok" | "unconfigured" | "error";
+export type MomentumPeopleTab = "people" | "momentum";
+
+export const MOMENTUM_PEOPLE_TABS: readonly MomentumPeopleTab[] = ["people", "momentum"];
+
+const MOMENTUM_PEOPLE_TAB_LABELS: Record<MomentumPeopleTab, string> = {
+  people: "People",
+  momentum: "Momentum",
+};
+
+export function getMomentumPeopleTabLabel(tab: MomentumPeopleTab): string {
+  return MOMENTUM_PEOPLE_TAB_LABELS[tab];
+}
+
+export function resolveMomentumPeopleHeader(peopleEnabled: boolean, showTabs: boolean): string {
+  if (!peopleEnabled) return "Momentum";
+  return showTabs ? "Momentum & People" : "People";
+}
+
+export function resolveMomentumPeopleTabKey(
+  key: string,
+  current: MomentumPeopleTab
+): MomentumPeopleTab | null {
+  const idx = MOMENTUM_PEOPLE_TABS.indexOf(current);
+  if (idx === -1) return null;
+  if (key === "ArrowRight") {
+    return MOMENTUM_PEOPLE_TABS[(idx + 1) % MOMENTUM_PEOPLE_TABS.length];
+  }
+  if (key === "ArrowLeft") {
+    return MOMENTUM_PEOPLE_TABS[(idx - 1 + MOMENTUM_PEOPLE_TABS.length) % MOMENTUM_PEOPLE_TABS.length];
+  }
+  if (key === "Home") return MOMENTUM_PEOPLE_TABS[0];
+  if (key === "End") return MOMENTUM_PEOPLE_TABS[MOMENTUM_PEOPLE_TABS.length - 1];
+  return null;
+}
 
 export interface BirthdayItem {
   uid?: string;
@@ -203,6 +237,7 @@ export function normalizePeopleError(
   fallback = "Couldn't load people"
 ): string {
   if (status === 401) return "Session expired — sign in again";
+  if (status === 423) return "Unlock PIN to view people";
   const rec = asRecord(payload);
   const msg = rec ? nonEmptyString(rec.error) : "";
   return msg || fallback;
@@ -219,6 +254,15 @@ export function getPeopleWarning(data: PeoplePayload | null): string | null {
     return "CardDAV unavailable — showing Life contacts";
   }
   return `Unavailable: ${issues.join(", ")}`;
+}
+
+/** Returns a concise error message when CardDAV failed and no unfiltered rows are available. */
+export function getPeopleEmptyErrorMessage(data: PeoplePayload | null): string | null {
+  if (!data || data.carddavStatus !== "error") return null;
+  if (data.catchupStatus === "error" || data.friendsStatus === "error") {
+    return getPeopleWarning(data);
+  }
+  return "Could not reach CardDAV addressbook";
 }
 
 export function isPeoplePayload(value: unknown): value is PeoplePayload {

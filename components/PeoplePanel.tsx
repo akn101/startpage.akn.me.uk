@@ -7,6 +7,7 @@ import {
   formatBirthdayDate,
   formatBirthdayRelative,
   formatContactSubtitle,
+  getPeopleEmptyErrorMessage,
   getPeopleWarning,
   isPeoplePayload,
   normalizePeopleError,
@@ -19,18 +20,20 @@ export default function PeoplePanel({ embedded = false }: { embedded?: boolean }
   const { authenticated } = useAuth();
   const [data, setData] = useState<PeoplePayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retrying, setRetrying] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const loadSeqRef = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (manual = false) => {
     if (!authenticated) return;
 
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++loadSeqRef.current;
+    if (manual) setRetrying(true);
 
     try {
       const res = await fetch("/api/integrations/people?days=30", {
@@ -43,6 +46,10 @@ export default function PeoplePanel({ embedded = false }: { embedded?: boolean }
       if (!res.ok) {
         const errPayload = await res.json().catch(() => null);
         if (seq !== loadSeqRef.current) return;
+        if (res.status === 401 || res.status === 423) {
+          setData(null);
+          setQuery("");
+        }
         setErrorMsg(normalizePeopleError(res.status, errPayload, "Couldn't load people"));
         setLoading(false);
         return;
@@ -65,6 +72,8 @@ export default function PeoplePanel({ embedded = false }: { embedded?: boolean }
       if (seq !== loadSeqRef.current) return;
       setErrorMsg("Couldn't load people");
       setLoading(false);
+    } finally {
+      if (seq === loadSeqRef.current) setRetrying(false);
     }
   }, [authenticated]);
 
@@ -76,6 +85,7 @@ export default function PeoplePanel({ embedded = false }: { embedded?: boolean }
       setErrorMsg(null);
       setQuery("");
       setLoading(false);
+      setRetrying(false);
       return;
     }
     setLoading(true);
@@ -103,6 +113,8 @@ export default function PeoplePanel({ embedded = false }: { embedded?: boolean }
   const hasSearchableData =
     !loading && data !== null && (hasUnfilteredContent || (data.contacts?.length ?? 0) > 0);
   const warning = getPeopleWarning(data);
+  const emptyCarddavError =
+    !loading && !errorMsg && !hasUnfilteredContent ? getPeopleEmptyErrorMessage(data) : null;
   const hasFilteredContent = view.totalMatches > 0;
 
   const body = (
@@ -136,11 +148,35 @@ export default function PeoplePanel({ embedded = false }: { embedded?: boolean }
         </div>
       )}
 
-      <div className="feed-scroll people-body">
-        {errorMsg && <div className="feed-error">{errorMsg}</div>}
+      <div className="feed-scroll people-body" aria-busy={loading || retrying}>
+        {errorMsg && (
+          <div className="project-status-row" role="alert">
+            <div className="feed-error">{errorMsg}</div>
+            <button
+              type="button"
+              className="project-retry-btn"
+              disabled={retrying}
+              aria-label="Retry loading people"
+              onClick={() => { void load(true); }}
+            >
+              {retrying ? "…" : "Retry"}
+            </button>
+          </div>
+        )}
         {loading && <div className="feed-empty">Loading…</div>}
-        {!loading && !errorMsg && data?.carddavStatus === "error" && !hasUnfilteredContent && (
-          <div className="feed-error">Could not reach CardDAV addressbook</div>
+        {emptyCarddavError && (
+          <div className="project-status-row" role="alert">
+            <div className="feed-error">{emptyCarddavError}</div>
+            <button
+              type="button"
+              className="project-retry-btn"
+              disabled={retrying}
+              aria-label="Retry loading CardDAV contacts"
+              onClick={() => { void load(true); }}
+            >
+              {retrying ? "…" : "Retry"}
+            </button>
+          </div>
         )}
         {!loading &&
           !errorMsg &&
@@ -150,6 +186,8 @@ export default function PeoplePanel({ embedded = false }: { embedded?: boolean }
             <div className="feed-empty">Configure CardDAV or Life API to see birthdays &amp; catch-ups</div>
           )}
         {!loading &&
+          !errorMsg &&
+          !warning &&
           data &&
           data.carddavStatus !== "error" &&
           !hasUnfilteredContent &&
@@ -229,8 +267,19 @@ export default function PeoplePanel({ embedded = false }: { embedded?: boolean }
           </div>
         )}
 
-        {!loading && warning && (hasUnfilteredContent || data?.carddavStatus !== "error") && (
-          <div className="people-subtle-warn">{warning}</div>
+        {!loading && warning && (hasUnfilteredContent || !emptyCarddavError) && (
+          <div className="project-status-row" role="status">
+            <div className="people-subtle-warn">{warning}</div>
+            <button
+              type="button"
+              className="project-retry-btn"
+              disabled={retrying}
+              aria-label="Retry loading unavailable sources"
+              onClick={() => { void load(true); }}
+            >
+              {retrying ? "…" : "Retry"}
+            </button>
+          </div>
         )}
       </div>
     </div>

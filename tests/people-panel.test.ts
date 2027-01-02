@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
+  MOMENTUM_PEOPLE_TABS,
   extractPeopleArray,
   filterPeoplePayload,
   formatBirthdayDate,
@@ -7,9 +8,13 @@ import {
   formatCatchupRow,
   formatContactSubtitle,
   formatFriendRow,
+  getMomentumPeopleTabLabel,
+  getPeopleEmptyErrorMessage,
   getPeopleWarning,
   isPeoplePayload,
   normalizePeopleError,
+  resolveMomentumPeopleHeader,
+  resolveMomentumPeopleTabKey,
   type PeoplePayload,
 } from "@/lib/people-panel";
 
@@ -110,6 +115,7 @@ describe("people-panel helpers", () => {
 
   it("normalizes error messages, validates payload shape, and reports partial upstream warnings", () => {
     expect(normalizePeopleError(401, { error: "Unauthorized" })).toBe("Session expired — sign in again");
+    expect(normalizePeopleError(423, { error: "locked" })).toBe("Unlock PIN to view people");
     expect(normalizePeopleError(502, { error: "Upstream unavailable" })).toBe("Upstream unavailable");
     expect(normalizePeopleError(500, null, "Couldn't load people")).toBe("Couldn't load people");
 
@@ -125,8 +131,39 @@ describe("people-panel helpers", () => {
       getPeopleWarning(mkPayload({ catchupStatus: "error", friendsStatus: "error" }))
     ).toBe("Unavailable: catch-ups, nearby friends");
     expect(
+      getPeopleWarning(mkPayload({ carddavStatus: "error", catchupStatus: "error" }))
+    ).toBe("Unavailable: CardDAV, catch-ups");
+    expect(
       getPeopleWarning(mkPayload({ carddavStatus: "unconfigured", catchupStatus: "unconfigured", friendsStatus: "unconfigured" }))
     ).toBeNull();
+
+    expect(getPeopleEmptyErrorMessage(null)).toBeNull();
+    expect(getPeopleEmptyErrorMessage(mkPayload())).toBeNull();
+    expect(getPeopleEmptyErrorMessage(mkPayload({ carddavStatus: "error" }))).toBe(
+      "Could not reach CardDAV addressbook"
+    );
+    expect(
+      getPeopleEmptyErrorMessage(mkPayload({ carddavStatus: "error", catchupStatus: "error" }))
+    ).toBe("Unavailable: CardDAV, catch-ups");
+  });
+
+  it("handles MomentumPeopleCard tab keyboard navigation and header titles", () => {
+    expect(MOMENTUM_PEOPLE_TABS).toEqual(["people", "momentum"]);
+    expect(getMomentumPeopleTabLabel("people")).toBe("People");
+    expect(getMomentumPeopleTabLabel("momentum")).toBe("Momentum");
+
+    expect(resolveMomentumPeopleHeader(false, false)).toBe("Momentum");
+    expect(resolveMomentumPeopleHeader(true, true)).toBe("Momentum & People");
+    expect(resolveMomentumPeopleHeader(true, false)).toBe("People");
+
+    expect(resolveMomentumPeopleTabKey("ArrowRight", "people")).toBe("momentum");
+    expect(resolveMomentumPeopleTabKey("ArrowRight", "momentum")).toBe("people");
+    expect(resolveMomentumPeopleTabKey("ArrowLeft", "people")).toBe("momentum");
+    expect(resolveMomentumPeopleTabKey("ArrowLeft", "momentum")).toBe("people");
+    expect(resolveMomentumPeopleTabKey("Home", "momentum")).toBe("people");
+    expect(resolveMomentumPeopleTabKey("End", "people")).toBe("momentum");
+    expect(resolveMomentumPeopleTabKey("Enter", "people")).toBeNull();
+    expect(resolveMomentumPeopleTabKey("Tab", "momentum")).toBeNull();
   });
 
   it("sets Cache-Control: no-store, private and exposes Life statuses on /api/integrations/people", async () => {

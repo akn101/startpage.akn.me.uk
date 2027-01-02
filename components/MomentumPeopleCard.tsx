@@ -1,27 +1,46 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { modules } from "@/lib/config";
+import {
+  MOMENTUM_PEOPLE_TABS,
+  getMomentumPeopleTabLabel,
+  resolveMomentumPeopleHeader,
+  resolveMomentumPeopleTabKey,
+  type MomentumPeopleTab,
+} from "@/lib/people-panel";
 import PeoplePanel from "@/components/PeoplePanel";
 import MomentumPanel from "@/components/MomentumPanel";
-
-type Tab = "people" | "momentum";
 
 export default function MomentumPeopleCard() {
   const { authenticated } = useAuth();
   const [momentumConfigured, setMomentumConfigured] = useState(false);
-  const [activeTab, setActiveTab] = useState<Tab>("people");
+  const [activeTab, setActiveTab] = useState<MomentumPeopleTab>("people");
+  const tabRefs = useRef<Partial<Record<MomentumPeopleTab, HTMLButtonElement | null>>>({});
 
   const handleConfigured = useCallback((ok: boolean) => {
     setMomentumConfigured(ok);
     if (!ok) setActiveTab("people");
   }, []);
 
+  const handleTabKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, current: MomentumPeopleTab) => {
+      const next = resolveMomentumPeopleTabKey(e.key, current);
+      if (!next) return;
+      e.preventDefault();
+      setActiveTab(next);
+      tabRefs.current[next]?.focus();
+    },
+    []
+  );
+
   if (!authenticated) return null;
 
   const showTabs = modules.momentum && modules.people && momentumConfigured;
-  const headerTitle = !modules.people ? "Momentum" : showTabs ? "Momentum & People" : "People";
+  const headerTitle = resolveMomentumPeopleHeader(modules.people, showTabs);
+  const momentumHidden = !(activeTab === "momentum" || !modules.people);
+  const peopleHidden = !(activeTab === "people" || !showTabs);
 
   return (
     <div className="feed-widget glass-sm mp-card">
@@ -29,37 +48,53 @@ export default function MomentumPeopleCard() {
         <span>{headerTitle}</span>
         {showTabs && (
           <div className="mp-tabs" role="tablist" aria-label="People and Momentum views">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "people"}
-              className={`mp-tab${activeTab === "people" ? " active" : ""}`}
-              onClick={() => setActiveTab("people")}
-            >
-              People
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "momentum"}
-              className={`mp-tab${activeTab === "momentum" ? " active" : ""}`}
-              onClick={() => setActiveTab("momentum")}
-            >
-              Momentum
-            </button>
+            {MOMENTUM_PEOPLE_TABS.map((tab) => {
+              const selected = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  ref={(el) => {
+                    tabRefs.current[tab] = el;
+                  }}
+                  id={`mp-tab-${tab}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`mp-panel-${tab}`}
+                  tabIndex={selected ? 0 : -1}
+                  className={`mp-tab${selected ? " active" : ""}`}
+                  onClick={() => setActiveTab(tab)}
+                  onKeyDown={(e) => handleTabKeyDown(e, tab)}
+                >
+                  {getMomentumPeopleTabLabel(tab)}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
       {/* Keep MomentumPanel mounted (hidden when inactive) so it can probe configuration smoothly */}
       {modules.momentum && (
-        <div className={`mp-pane${activeTab === "momentum" || !modules.people ? "" : " mp-hidden"}`}>
+        <div
+          id={showTabs ? "mp-panel-momentum" : undefined}
+          role={showTabs ? "tabpanel" : undefined}
+          aria-labelledby={showTabs ? "mp-tab-momentum" : undefined}
+          hidden={momentumHidden}
+          className={`mp-pane${momentumHidden ? " mp-hidden" : ""}`}
+        >
           <MomentumPanel embedded onConfiguredChange={handleConfigured} />
         </div>
       )}
 
       {modules.people && (
-        <div className={`mp-pane${activeTab === "people" || !showTabs ? "" : " mp-hidden"}`}>
+        <div
+          id={showTabs ? "mp-panel-people" : undefined}
+          role={showTabs ? "tabpanel" : undefined}
+          aria-labelledby={showTabs ? "mp-tab-people" : undefined}
+          hidden={peopleHidden}
+          className={`mp-pane${peopleHidden ? " mp-hidden" : ""}`}
+        >
           <PeoplePanel embedded />
         </div>
       )}
