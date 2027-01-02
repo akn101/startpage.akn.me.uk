@@ -1,9 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   parseVtodoMultistatus,
+  parseVtodoCalendars,
   serializeVtodo,
   applyVtodoCompletion,
   resolveCaldavHref,
+  normalizeReminderDue,
+  validateCreateReminderInput,
+  validateToggleReminderInput,
   fetchReminders,
   createReminder,
   toggleReminder,
@@ -257,5 +261,178 @@ describe("CalDAV SSRF protection & mutation helpers", () => {
     expect(res.body.reminders.map((r) => r.summary)).toEqual(["Safe task"]);
     expect(calledUrls.some((u) => u.includes("evil.example"))).toBe(false);
     expect(calledUrls).toContain("https://cloud.example.test/remote.php/dav/calendars/user/tasks/");
+  });
+
+  it("converts TZID DUE timestamps to UTC, rejects impossible dates, skips CANCELLED, and decodes CDATA", () => {
+    const icsHk = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VTODO",
+      "UID:tz-hk",
+      "SUMMARY:HK call",
+      "DUE;TZID=Asia/Hong_Kong:20270102T090000",
+      "END:VTODO",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const icsBst = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VTODO",
+      "UID:tz-bst",
+      "SUMMARY:London summer check",
+      "DUE;TZID=Europe/London:20270701T090000",
+      "END:VTODO",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const icsBadDates = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VTODO",
+      "UID:bad-date",
+      "SUMMARY:Invalid due",
+      "DUE;VALUE=DATE:20270231",
+      "END:VTODO",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const icsBadDt = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VTODO",
+      "UID:bad-dt",
+      "SUMMARY:Invalid datetime due",
+      "DUE:20270231T090000Z",
+      "END:VTODO",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const icsCancelled = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VTODO",
+      "UID:cancelled",
+      "SUMMARY:Cancelled task",
+      "STATUS:CANCELLED",
+      "END:VTODO",
+      "END:VCALENDAR",
+    ].join("\r\n");
+
+    const xml = `<d:multistatus>
+      <d:response><d:href><![CDATA[/remote.php/dav/calendars/user/tasks/tz-hk.ics]]></d:href><d:getetag><![CDATA["hk-1"]]></d:getetag><c:calendar-data>${icsHk}</c:calendar-data></d:response>
+      <d:response><d:href>/remote.php/dav/calendars/user/tasks/tz-bst.ics</d:href><c:calendar-data>${icsBst}</c:calendar-data></d:response>
+      <d:response><d:href>/remote.php/dav/calendars/user/tasks/bad-date.ics</d:href><c:calendar-data>${icsBadDates}</c:calendar-data></d:response>
+      <d:response><d:href>/remote.php/dav/calendars/user/tasks/bad-dt.ics</d:href><c:calendar-data>${icsBadDt}</c:calendar-data></d:response>
+      <d:response><d:href>/remote.php/dav/calendars/user/tasks/cancelled.ics</d:href><c:calendar-data>${icsCancelled}</c:calendar-data></d:response>
+    </d:multistatus>`;
+
+    const items = parseVtodoMultistatus(
+      xml,
+      "https://cloud.example.test/remote.php/dav/calendars/user/tasks/"
+    );
+    expect(items.map((i) => i.uid)).toEqual(["tz-hk", "tz-bst", "bad-date", "bad-dt"]);
+    expect(items[0]).toMatchObject({
+      href: "/remote.php/dav/calendars/user/tasks/tz-hk.ics",
+      etag: '"hk-1"',
+      due: "2027-01-02T01:00:00.000Z",
+    });
+    expect(items[1].due).toBe("2027-07-01T08:00:00.000Z");
+    expect(items[2].due).toBeNull();
+    expect(items[3].due).toBeNull();
+  });
+
+  it("drops STATUS lines with quoted colons in parameters during applyVtodoCompletion", () => {
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VTODO",
+      "UID:q1",
+      "SUMMARY:Quoted status",
+      'STATUS;X-SRC="https://example.test:8443":NEEDS-ACTION',
+      "END:VTODO",
+      "END:VCALENDAR",
+    ].join("\r\n");
+
+    const updated = applyVtodoCompletion(ics, true, new Date("2027-01-02T03:00:00Z"));
+    expect(updated).not.toContain("X-SRC");
+    expect(updated).toContain("STATUS:COMPLETED\r\n");
+  });
+
+  it("parseVtodoCalendars inspects resourcetype and comp names instead of raw response text", () => {
+    const xml = `<d:multistatus>
+      <d:response>
+        <d:href>/remote.php/dav/calendars/user/inbox/</d:href>
+        <d:propstat><d:prop>
+          <d:displayname>My calendar inbox</d:displayname>
+          <d:resourcetype><d:collection/><c:schedule-inbox/></d:resourcetype>
+        </d:prop></d:propstat>
+      </d:response>
+      <d:response>
+        <d:href>/remote.php/dav/calendars/user/events-only/</d:href>
+        <d:propstat><d:prop>
+          <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+          <c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>
+        </d:prop></d:propstat>
+      </d:response>
+      <d:response>
+        <d:href><![CDATA[/remote.php/dav/calendars/user/tasks/]]></d:href>
+        <d:propstat><d:prop>
+          <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+          <c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set>
+        </d:prop></d:propstat>
+      </d:response>
+      <d:response>
+        <d:href>/remote.php/dav/calendars/user/unrestricted/</d:href>
+        <d:propstat><d:prop>
+          <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+          <c:supported-calendar-component-set/>
+        </d:prop></d:propstat>
+      </d:response>
+    </d:multistatus>`;
+
+    expect(parseVtodoCalendars(xml)).toEqual([
+      "https://cloud.example.test/remote.php/dav/calendars/user/tasks/",
+      "https://cloud.example.test/remote.php/dav/calendars/user/unrestricted/",
+    ]);
+  });
+
+  it("sorts date-only due-today after timed reminders on the same UTC day", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit = {}) => {
+        if (init.method === "PROPFIND") {
+          return new Response(
+            `<d:multistatus><d:response><d:href>/remote.php/dav/calendars/user/tasks/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set></d:prop></d:propstat></d:response></d:multistatus>`,
+            { status: 200 }
+          );
+        }
+        return new Response(
+          `<d:multistatus>
+            <d:response><d:href>/remote.php/dav/calendars/user/tasks/a.ics</d:href><c:calendar-data>BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:a\r\nSUMMARY:Date only\r\nDUE;VALUE=DATE:20270102\r\nEND:VTODO\r\nEND:VCALENDAR</c:calendar-data></d:response>
+            <d:response><d:href>/remote.php/dav/calendars/user/tasks/b.ics</d:href><c:calendar-data>BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:b\r\nSUMMARY:Morning timed\r\nDUE:20270102T090000Z\r\nEND:VTODO\r\nEND:VCALENDAR</c:calendar-data></d:response>
+          </d:multistatus>`,
+          { status: 200 }
+        );
+      })
+    );
+
+    const res = await fetchReminders();
+    expect(res.body.reminders.map((r) => r.uid)).toEqual(["b", "a"]);
+  });
+
+  it("validates reminder due dates and mutation payloads before issuing CalDAV writes", async () => {
+    expect(normalizeReminderDue("2027-02-28")).toBe("2027-02-28");
+    expect(normalizeReminderDue("2024-02-29")).toBe("2024-02-29");
+    expect(normalizeReminderDue("2027-02-31")).toBeNull();
+    expect(normalizeReminderDue("20270229")).toBeNull();
+    expect(normalizeReminderDue("2027-01-02T09:30:00+08:00")).toBe("2027-01-02T01:30:00.000Z");
+    expect(normalizeReminderDue("2027-01-02T25:00:00Z")).toBeNull();
+    expect(normalizeReminderDue("not-a-date")).toBeNull();
+
+    expect(validateCreateReminderInput(null).ok).toBe(false);
+    expect(validateCreateReminderInput({ summary: "ok", due: "2027-02-31" }).ok).toBe(false);
+    expect(validateCreateReminderInput({ summary: "ok", due: "" }).ok).toBe(true);
+    expect(validateCreateReminderInput({ summary: "ok", priority: 1.5 }).ok).toBe(false);
+    expect(validateCreateReminderInput({ summary: "ok", notes: "n".repeat(4001) }).ok).toBe(false);
+    expect(validateToggleReminderInput(null).ok).toBe(false);
+    expect(validateToggleReminderInput({ href: "/a.ics", completed: true, etag: 123 }).ok).toBe(false);
+
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const bad = await createReminder({ summary: "Bad due", due: "2027-02-31" });
+    expect(bad.ok).toBe(false);
+    expect(bad.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
